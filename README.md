@@ -8,7 +8,7 @@
 一个纯音频链路的脚步声增强器：抓取游戏进程的音频流，按频段做定向增强与枪声压制，再回放到耳机。
 **不读写游戏内存、不注入、不挂钩 DirectX，只处理声音。**
 
-> **English** — An audio-only footstep enhancer for PUBG. It captures the game's audio stream through WASAPI process loopback, boosts footsteps and tames gunshots / vehicles with a three-band DSP chain, then plays the result back to your headphones. No memory reads, no injection, no DirectX hooks. Windows 10/11, Python + Tkinter.
+> **English** — An audio-only footstep enhancer for PUBG. It captures the game's audio stream through WASAPI process loopback, boosts footsteps and tames gunshots / vehicles with a three-band DSP chain, then plays the result back to your headphones. No memory reads, no injection, no DirectX hooks. Windows (tested on Windows 11), Python + Tkinter.
 
 ## 下载
 
