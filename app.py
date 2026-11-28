@@ -14,8 +14,9 @@ from tkinter import ttk, messagebox
 
 from core import dsp, wasapi, winproc
 from core.engine import Engine, list_output_devices, default_output_index
-from ui_theme import (P, FONT, FONT_TITLE, BrandBadge, Card, ControlRow, Meter,
-                      PillButton, Segmented, StatusPill, Switch, reset as ui_reset)
+from ui_theme import (P, FONT, FONT_NUM, FONT_TITLE, Card, ChipButton, ControlRow, Hero,
+                      Meter, PillButton, Segmented, SelectField, StatStrip, Switch,
+                      init_ttk, reset as ui_reset)
 
 APP_NAME = "FootstepBoost"
 CONFIG_DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "FootstepBoost")
@@ -47,6 +48,13 @@ PARAM_RANGES = {"footstep_db": (-2.0, 15.0), "low_cut_db": (0.0, 12.0), "lift_db
                 "vehicle_db": (0.0, 14.0)}
 
 PRESETS = [("arena", "竞技均衡"), ("cqb", "近战贴脸"), ("long", "远距听风"), ("custom", "自定义")]
+
+PRESET_NOTES = {
+    "arena": "车声与脚步折中，适合大多数对局",
+    "cqb": "抬脚步、压枪声，房区贴脸更清楚",
+    "long": "高抬脚步、宽立体声，旷野找人",
+    "custom": "手动调过的组合",
+}
 
 LOG_PATH = os.path.join(os.environ.get("TEMP", "."), "FootstepBoost.log")
 
@@ -252,13 +260,14 @@ class ProcessPicker(tk.Toplevel):
 
 class App:
     def __init__(self):
-        self.W, self.H, self.PAD = 520, 860, 16
+        self.W, self.H, self.PAD = 520, 880, 16
         self.cfg = load_config()
         self._manual = None
         self.engine = Engine()
         self.root = tk.Tk()
         ui_reset()
-        self.root.title("FootstepBoost v3.2 · 足音增强")
+        init_ttk(self.root)
+        self.root.title("FootstepBoost v3.3 · 足音增强")
         self.root.configure(bg=C["bg"])
         self.root.geometry("%dx%d" % (self.W, self.H))
         self.root.resizable(False, False)
@@ -315,20 +324,24 @@ class App:
 
     def _btn(self, kind):
         states = {
-            "idle": ("开始增强", "#171724", P["accent_soft"], "#5A63A8"),
-            "run": ("停止增强", "#2E131C", "#FFB3C0", "#B04E62"),
-            "start": ("启动中…", "#1A1A24", P["dim"], "#3A3A44"),
+            "idle": ("开始增强", "#7684E8", "#0A0C14", "#98A5FF"),
+            "run": ("停止增强", "#2A121A", "#FFADBA", "#8E4556"),
+            "start": ("启动中…", "#20222C", "#8C8FA0", "#343746"),
         }
         text, fill, fg, border = states[kind]
         self.main_btn.configure(text=text, bg=fill, fg=fg, border=border)
+
+    def _set_state(self, text, fg, dot_color=None):
+        self.hero.set_state(text, fg, dot_color or fg)
+
     def _save_clicked(self):
         save_config(self.cfg)
-        self.save_lbl.configure(text="已保存", fg=C["ok"])
-        self.root.after(1600, lambda: self.save_lbl.configure(text="保存设置", fg=C["faint"]))
+        self.save_btn.configure(text="已保存", fg=C["ok"])
+        self.root.after(1600, lambda: self.save_btn.configure(text="保存设置", fg=C["faint"]))
 
     # ------------------------------------------------------------------ ui
-    def _card(self, parent, title, pady=(0, 6)):
-        card = Card(parent, title, width=self.W - 2 * self.PAD, bg=C["bg"])
+    def _card(self, parent, title, note="", pady=(0, 1)):
+        card = Card(parent, title, width=self.W - 2 * self.PAD, bg=C["bg"], note=note)
         card.pack(fill="x", pady=pady)
         return card.body
 
@@ -339,59 +352,52 @@ class App:
 
     def _build(self):
         # header ---------------------------------------------------------
-        head = tk.Frame(self.root, bg=C["bg"])
-        head.pack(fill="x", padx=self.PAD, pady=(11, 9))
-        BrandBadge(head, bg=C["bg"]).pack(side="left", pady=(1, 0))
-        left = tk.Frame(head, bg=C["bg"])
-        left.pack(side="left", padx=(11, 0))
-        tk.Label(left, text="FootstepBoost", bg=C["bg"], fg=C["text"],
-                 font=(FONT_TITLE, 15)).pack(anchor="w")
-        tk.Label(left, text="足音增强 · 只处理音频流", bg=C["bg"], fg=C["faint"],
-                 font=(FONT, 8)).pack(anchor="w")
-        self.state_pill = StatusPill(head, bg=C["bg"], width=98)
-        self.state_pill.pack(side="right", pady=(5, 0))
-        self.dot = self.state_pill
-        self.state_lbl = self.state_pill
+        self.hero = Hero(self.root, width=self.W - 2 * self.PAD, bg=C["bg"], version="v3.3")
+        self.hero.pack(fill="x", padx=self.PAD, pady=(3, 6))
+        self._set_state("未运行", C["dim"], C["faint"])
 
         body = tk.Frame(self.root, bg=C["bg"])
         body.pack(fill="both", expand=True, padx=self.PAD)
 
         # source ---------------------------------------------------------
-        src = self._card(body, "音频源")
+        src = self._card(body, "音频源", note="WASAPI")
         self.seg = Segmented(src, [("process", "仅游戏进程"), ("device", "虚拟声卡"), ("test", "试听示例")],
                              self.cfg.get("mode", "process"), self._on_mode, bg=C["card"])
-        self.seg.pack(anchor="w", pady=(0, 8))
+        self.seg.pack(anchor="w", pady=(0, 6))
 
-        row = self._row(src)
+        row = self._row(src, pady=0)
         tk.Label(row, text="目标", bg=C["card"], fg=C["faint"], font=(FONT, 8),
                  width=4, anchor="w").pack(side="left")
-        self.proc_box = self._combo(row)
-        self.proc_box.pack(side="left", fill="x", expand=True, padx=(2, 7))
-        self.pick_btn = self._chip_button(row, "选择进程", C["accent_soft"])
-        self.pick_btn.pack(side="left")
-        self.pick_btn.bind("<Button-1>", lambda e: self.open_picker())
-        self.refresh_btn = self._chip_button(row, "刷新", C["faint"])
-        self.refresh_btn.pack(side="left", padx=(6, 0))
-        self.refresh_btn.bind("<Button-1>", lambda e: self.refresh_processes())
+        self.proc_box = SelectField(row, bg=C["card"])
+        self.proc_box.pack(side="left", fill="x", expand=True, padx=(2, 6))
+        self.pick_btn = ChipButton(row, "选择进程", bg=C["card"], accent=True)
+        self.pick_btn.pack(side="left", pady=6)
+        self.pick_btn.bind_click(self.open_picker)
+        self.refresh_btn = ChipButton(row, "刷新", bg=C["card"])
+        self.refresh_btn.pack(side="left", padx=(6, 0), pady=6)
+        self.refresh_btn.bind_click(self.refresh_processes)
 
-        row2 = self._row(src, pady=(5, 0))
+        row2 = self._row(src, pady=(6, 0))
         tk.Label(row2, text="输出", bg=C["card"], fg=C["faint"], font=(FONT, 8),
                  width=4, anchor="w").pack(side="left")
-        self.out_box = self._combo(row2)
+        self.out_box = SelectField(row2, bg=C["card"])
         self.out_box.pack(side="left", fill="x", expand=True, padx=(2, 0))
 
-        self.hint = tk.Label(src, text="", bg=C["card"], fg=C["faint"], font=(FONT, 8), height=2,
-                             anchor="w", justify="left", wraplength=self.W - 2 * self.PAD - 26)
+        self.hint = tk.Label(src, text="", bg=C["card"], fg=C["faint"], font=(FONT, 8), height=1,
+                             anchor="w", justify="left", wraplength=self.W - 2 * self.PAD - 30)
         self.hint.pack(fill="x", pady=(6, 0))
 
-        # presets --------------------------------------------------------
-        pre = self._card(body, "调音预设")
-        self.preset_seg = Segmented(pre, PRESETS, self.cfg["params"].get("preset", "arena"),
-                                    self._on_preset, bg=C["card"], padx=10, font_size=8)
-        self.preset_seg.pack(anchor="w")
+        # tuning: presets on top, then the seven parameters -----------------
+        par = self._card(body, "调音", note="4 PRESETS")
+        self.preset_seg = Segmented(par, PRESETS, self.cfg["params"].get("preset", "arena"),
+                                    self._on_preset, bg=C["card"], padx=10, font_size=8, gap=6)
+        self.preset_seg.pack(anchor="w", pady=(0, 4))
+        self.preset_desc = tk.Label(par, text="", bg=C["card"], fg="#8B8E9D",
+                                    font=(FONT, 8), anchor="w")
+        self.preset_desc.pack(fill="x", pady=(0, 2))
+        tk.Frame(par, bg="#21232D", height=1).pack(fill="x", pady=(0, 1))
+        self._refresh_preset_note()
 
-        # params ---------------------------------------------------------
-        par = self._card(body, "参数")
         self.sliders = {}
         specs = [
             ("footstep_db", "足音增强", -2, 15, 0.5, "%+.1f dB"),
@@ -404,73 +410,44 @@ class App:
         ]
         for key, label, lo, hi, step, fmt in specs:
             init = self.cfg["params"].get(key, 0)
-            s = ControlRow(par, label, lo, hi, init, step=step, fmt=fmt, label_w=74,
+            s = ControlRow(par, label, lo, hi, init, step=step, fmt=fmt, label_w=76,
                            on_change=lambda v, k=key: self._on_param(k, v))
             s.pack(fill="x")
             self.sliders[key] = (s, None, fmt)
         self._style_limiter(par)
 
         # meters ---------------------------------------------------------
-        met = self._card(body, "电平 / 状态")
-        for label, color, attr in (("输入", "#5B63A8", "m_in"), ("输出", C["accent"], "m_out")):
-            m = Meter(met, label, color, bg=C["card"])
-            m.pack(fill="x", pady=1)
-            setattr(self, attr, m)
-
-        self.stat_lbl = tk.Label(met, text="延迟 -- ms   ·   CPU --", bg=C["card"], fg=C["faint"],
-                                 font=(FONT, 8), anchor="w")
-        self.stat_lbl.pack(fill="x", pady=(4, 0))
+        met = self._card(body, "电平 / 状态", note="48 kHz")
+        self.m_in = Meter(met, "IN", "#5C6496", bg=C["card"])
+        self.m_in.pack(fill="x")
+        self.m_out = Meter(met, "OUT", "#8B98F0", bg=C["card"])
+        self.m_out.pack(fill="x", pady=(2, 0))
+        self.stats = StatStrip(met, bg=C["card"])
+        self.stats.pack(fill="x", pady=(5, 0))
 
         # footer ---------------------------------------------------------
         foot = tk.Frame(self.root, bg=C["bg"])
         foot.pack(fill="x", padx=self.PAD, pady=(2, 8))
-        self.main_btn = PillButton(foot, "开始增强", bg=C["bg"], fill="#171724",
-                                   fg=P["accent_soft"], border="#5A63A8", height=44)
+        self.main_btn = PillButton(foot, "开始增强", bg=C["bg"], fill="#7684E8",
+                                   fg="#0A0C14", border="#98A5FF", height=44)
         self.main_btn.pack(fill="x")
         self.main_btn.bind("<Button-1>", lambda e: self.toggle_run())
 
         sub = tk.Frame(foot, bg=C["bg"])
-        sub.pack(fill="x", pady=(9, 0))
-        self.bypass_lbl = tk.Label(sub, text="旁通 A/B    Ctrl+Alt+B", bg=C["bg"], fg=C["faint"],
-                                   font=(FONT, 8), cursor="hand2")
-        self.bypass_lbl.pack(side="left")
-        self.bypass_lbl.bind("<Button-1>", lambda e: self.toggle_bypass())
-        self.save_lbl = tk.Label(sub, text="保存设置", bg=C["bg"], fg=C["faint"], font=(FONT, 8),
-                                 cursor="hand2")
-        self.save_lbl.pack(side="right")
-        self.save_lbl.bind("<Button-1>", lambda e: self._save_clicked())
+        sub.pack(fill="x", pady=(7, 0))
+        self.bypass_btn = ChipButton(sub, "旁通 A/B   Ctrl+Alt+B", bg=C["bg"])
+        self.bypass_btn.pack(side="left")
+        self.bypass_btn.bind_click(self.toggle_bypass)
+        self.save_btn = ChipButton(sub, "保存设置", bg=C["bg"])
+        self.save_btn.pack(side="right")
+        self.save_btn.bind_click(self._save_clicked)
 
-    def _chip_button(self, parent, text, fg):
-        lab = tk.Label(parent, text=text, bg="#1B1B24", fg=fg, font=(FONT, 8),
-                       padx=9, pady=4, cursor="hand2")
-        lab.bind("<Enter>", lambda e: lab.configure(bg="#23232F"))
-        lab.bind("<Leave>", lambda e: lab.configure(bg="#1B1B24"))
-        return lab
-    def _combo(self, parent):
-        style = ttk.Style()
-        try:
-            style.theme_use("clam")
-        except Exception:
-            pass
-        style.configure("Dark.TCombobox", fieldbackground=C["card2"], background=C["card2"],
-                        foreground=C["text"], arrowcolor=C["faint"], bordercolor=C["card2"],
-                        lightcolor=C["card2"], darkcolor=C["card2"], selectbackground=C["card2"],
-                        selectforeground=C["text"], padding=(8, 5), relief="flat")
-        style.map("Dark.TCombobox", fieldbackground=[("readonly", C["card2"])],
-                  foreground=[("readonly", C["text"])],
-                  bordercolor=[("focus", C["card2"])])
-        self.root.option_add("*TCombobox*Listbox.background", C["card2"])
-        self.root.option_add("*TCombobox*Listbox.foreground", C["text"])
-        self.root.option_add("*TCombobox*Listbox.selectBackground", "#25274A")
-        self.root.option_add("*TCombobox*Listbox.selectForeground", P["accent_soft"])
-        self.root.option_add("*TCombobox*Listbox.font", (FONT, 9))
-        box = ttk.Combobox(parent, style="Dark.TCombobox", state="readonly", font=(FONT, 9))
-        return box
     def _style_limiter(self, par):
         r = tk.Frame(par, bg=C["card"])
-        r.pack(fill="x", pady=(6, 0))
+        r.pack(fill="x", pady=(5, 0))
         tk.Label(r, text="限幅器", bg=C["card"], fg=C["dim"], font=(FONT, 9)).pack(side="left")
-        tk.Label(r, text="防止爆音削顶", bg=C["card"], fg=C["faint"], font=(FONT, 8)).pack(side="left", padx=(7, 0))
+        tk.Label(r, text="峰值保护 · 防削顶", bg=C["card"], fg=C["faint"],
+                 font=(FONT, 8)).pack(side="left", padx=(8, 0))
         self.lim_var = Switch(r, value=self.cfg["params"].get("limiter", True),
                               command=self._on_limiter, bg=C["card"])
         self.lim_var.pack(side="right")
@@ -496,6 +473,7 @@ class App:
                     self.cfg["params"][k] = v
                     self._show_val(k, v)
                 self._push_params()
+        self._refresh_preset_note()
 
     def _on_param(self, key, value):
         self.cfg["params"][key] = value
@@ -503,8 +481,14 @@ class App:
             # touching a slider means this is no longer the named preset
             self.cfg["params"]["preset"] = "custom"
             self.preset_seg.select("custom", notify=False)
+            self._refresh_preset_note()
         self._show_val(key, value)
         self._push_params()
+
+    def _refresh_preset_note(self):
+        key = self.cfg["params"].get("preset", "arena")
+        label = dict(PRESETS).get(key, "自定义")
+        self.preset_desc.configure(text="%s · %s" % (label, PRESET_NOTES.get(key, "")))
 
     def _show_val(self, key, v):
         self.sliders[key][0].set_value(v)
@@ -523,8 +507,8 @@ class App:
             return
         self.engine.set_bypass(not self.engine.bypass)
         on = self.engine.bypass
-        self.bypass_lbl.configure(fg=C["warn"] if on else C["faint"],
-                                  text=("旁通中（原声）  Ctrl+Alt+B" if on else "旁通 A/B  Ctrl+Alt+B"))
+        self.bypass_btn.configure(fg=C["warn"] if on else C["faint"],
+                                  text=("旁通中（原声）  Ctrl+Alt+B" if on else "旁通 A/B   Ctrl+Alt+B"))
 
     # ---------------------------------------------------------------- engine
     def toggle_run(self):
@@ -574,35 +558,32 @@ class App:
             self._sync_ui_running()
         else:
             self._btn("idle")
-            self.state_lbl.configure(text="启动失败", fg=C["err"])
+            self._set_state("启动失败", C["err"])
             messagebox.showerror("启动失败", friendly_error(self.engine.error))
 
     def _sync_ui_running(self):
-        self.state_lbl.configure(text="运行中", fg=C["ok"])
-        self.dot.itemconfigure("dot", fill=C["ok"])
+        self._set_state("运行中", C["ok"], C["ok"])
         self._btn("run")
         self._update_hint()
 
     def _sync_ui_stopped(self):
-        self.state_lbl.configure(text="未运行", fg=C["dim"])
-        self.dot.itemconfigure("dot", fill=C["faint"])
+        self._set_state("未运行", C["dim"], C["faint"])
         self._btn("idle")
-        self.bypass_lbl.configure(fg=C["faint"], text="旁通 A/B  Ctrl+Alt+B")
-        self.stat_lbl.configure(text="延迟 -- ms   •   CPU --")
+        self.bypass_btn.configure(fg=C["faint"], text="旁通 A/B   Ctrl+Alt+B")
+        self.stats.reset()
         self._update_hint()
 
     def _update_hint(self):
         mode = self.seg.value
         if mode == "process":
             if not getattr(self, "_procs", None):
-                txt = ("没有找到正在出声的进程。若游戏已经开着，点「选择进程」手动指定它的 exe；\n"
-                       "也可以在启动游戏后再点「刷新」。")
+                txt = "没找到出声进程：点「选择进程」手动指定 exe，或进游戏后点「刷新」。"
             else:
-                txt = "免驱模式：程序只抓取该进程的音频，并把它的原始音量压到 3% 再由本程序放大补偿，\n所以不会出现双份声音。"
+                txt = "只抓该进程音频，原声压到 3% 再由本程序补回，避免双份声音。"
         elif mode == "device":
-            txt = "虚拟声卡模式：把游戏输出设为 CABLE Input，这里选 CABLE Output，再输出到耳机。\n此模式不会压低原声，适合装了 VB-Cable 的用户。"
+            txt = "游戏输出设 CABLE Input，这里选 CABLE Output；不压低原声。"
         else:
-            txt = "试听示例：内置合成的脚步声与枪声，用来对比开启/旁通的效果。"
+            txt = "内置合成脚步与枪声，用来对比开启 / 旁通的效果。"
         self.hint.configure(text=txt)
 
     # ---------------------------------------------------------------- lists
@@ -642,11 +623,13 @@ class App:
             elif n.lower() in winproc.GAME_EXES:
                 tag = "   ← 游戏"
             labels.append("%s  ·  PID %d%s" % (n, p, tag))
-        self.proc_box.configure(values=labels or ["未检测到有声音的进程 — 点「选择进程」手动指定"])
+        self.proc_box.configure(values=labels or ["未检测到出声进程 · 点「选择进程」"])
         # keep the existing choice instead of jumping back to the first row
         pos = next((i for i, (p, _) in enumerate(rows) if p == prev_pid), 0)
         if rows:
             self.proc_box.current(pos)
+        else:
+            self.proc_box.current(0)
         self._update_hint()
 
     def open_picker(self):
@@ -717,13 +700,14 @@ class App:
             if self.engine.running:
                 self.m_in.tick(st["in"])
                 self.m_out.tick(st["out"])
-                self.stat_lbl.configure(
-                    text="延迟 %.0f ms   •   CPU %.1f%%   •   缓冲 %.0f ms%s" % (
-                        st["latency_ms"], st["cpu"] * 100, st["buffer_ms"],
-                        ("   •   欠载 %d" % st["under"]) if st["under"] else ""))
+                self.stats.set_values(st["latency_ms"], st["cpu"], st["buffer_ms"], st["under"])
+                self._stats_zero = False
             else:
                 self.m_in.tick(0)
                 self.m_out.tick(0)
+                if not getattr(self, "_stats_zero", False):
+                    self.stats.reset()
+                    self._stats_zero = True
                 if self.seg.value == "process" and time.time() - getattr(self, "_last_scan", 0) > 2.5:
                     self._last_scan = time.time()
                     watched = list(winproc.GAME_EXES)
@@ -736,7 +720,7 @@ class App:
                             n.lower() in watched for _, n in self._procs):
                         self.refresh_processes()
             if st["error"] and self.engine.running:
-                self.state_lbl.configure(text="出错", fg=C["err"])
+                self._set_state("出错", C["err"])
         except Exception:
             pass
         self.root.after(120, self._tick)
@@ -746,7 +730,7 @@ class App:
             wa_init = wasapi.co_init()
             n = Engine.restore_from_recovery()
             if n:
-                self.state_lbl.configure(text="已恢复上次音量", fg=C["warn"])
+                self._set_state("已恢复音量", C["warn"], C["warn"])
         except Exception:
             pass
 
