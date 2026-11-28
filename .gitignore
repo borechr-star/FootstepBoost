@@ -1,0 +1,19 @@
+# build output
+build/
+dist/
+*.exe
+
+# python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# local / editor
+publish/
+*.log
+.idea/
+.vscode/
+Thumbs.db
+desktop.ini
