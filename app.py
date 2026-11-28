@@ -132,7 +132,7 @@ class ProcessPicker(tk.Toplevel):
     the enumerator refuses - so there has to be a way to point at it by hand.
     """
 
-    COLS = (("name", "进程", 250), ("pid", "PID", 70), ("audio", "出声", 60))
+    COLS = (("name", "进程", 250), ("pid", "进程号", 70), ("audio", "出声", 60))
 
     def __init__(self, master, procs, audio_pids, current_pid, on_pick):
         super().__init__(master)
@@ -167,7 +167,7 @@ class ProcessPicker(tk.Toplevel):
         ent.pack(side="left", fill="x", expand=True, ipady=5)
         ent.bind("<Return>", lambda e: self._accept())
         self.q.trace_add("write", lambda *a: self._fill())
-        tk.Label(bar, text="搜索名称 / PID", bg=C["bg"], fg=C["faint"],
+        tk.Label(bar, text="搜索名称 / 进程号", bg=C["bg"], fg=C["faint"],
                  font=(FONT, 8)).pack(side="left", padx=(8, 0))
 
         only = tk.Frame(self, bg=C["bg"])
@@ -267,7 +267,7 @@ class App:
         self.root = tk.Tk()
         ui_reset()
         init_ttk(self.root)
-        self.root.title("FootstepBoost v3.3 · 足音增强")
+        self.root.title("PUBG脚步声增强 v3.3")
         self.root.configure(bg=C["bg"])
         self.root.geometry("%dx%d" % (self.W, self.H))
         self.root.resizable(False, False)
@@ -360,7 +360,7 @@ class App:
         body.pack(fill="both", expand=True, padx=self.PAD)
 
         # source ---------------------------------------------------------
-        src = self._card(body, "音频源", note="WASAPI")
+        src = self._card(body, "音频源", note="系统音频")
         self.seg = Segmented(src, [("process", "仅游戏进程"), ("device", "虚拟声卡"), ("test", "试听示例")],
                              self.cfg.get("mode", "process"), self._on_mode, bg=C["card"])
         self.seg.pack(anchor="w", pady=(0, 6))
@@ -388,7 +388,7 @@ class App:
         self.hint.pack(fill="x", pady=(6, 0))
 
         # tuning: presets on top, then the seven parameters -----------------
-        par = self._card(body, "调音", note="4 PRESETS")
+        par = self._card(body, "调音", note="4 组预设")
         self.preset_seg = Segmented(par, PRESETS, self.cfg["params"].get("preset", "arena"),
                                     self._on_preset, bg=C["card"], padx=10, font_size=8, gap=6)
         self.preset_seg.pack(anchor="w", pady=(0, 4))
@@ -400,13 +400,13 @@ class App:
 
         self.sliders = {}
         specs = [
-            ("footstep_db", "足音增强", -2, 15, 0.5, "%+.1f dB"),
-            ("low_cut_db", "低频压制", 0, 12, 0.5, "-%.1f dB"),
-            ("lift_db", "安静提升", 0, 12, 0.5, "+%.1f dB"),
-            ("protect_db", "枪声保护", 0, 14, 0.5, "-%.1f dB"),
-            ("vehicle_db", "载具压抑", 0, 14, 0.5, "-%.1f dB"),
+            ("footstep_db", "脚步声增强", -2, 15, 0.5, "%+.1f 分贝"),
+            ("low_cut_db", "低频压制", 0, 12, 0.5, "-%.1f 分贝"),
+            ("lift_db", "安静提升", 0, 12, 0.5, "+%.1f 分贝"),
+            ("protect_db", "枪声保护", 0, 14, 0.5, "-%.1f 分贝"),
+            ("vehicle_db", "载具压抑", 0, 14, 0.5, "-%.1f 分贝"),
             ("width", "立体声宽", 0.8, 2.0, 0.05, "%d%%"),
-            ("out_gain_db", "输出增益", -12, 18, 0.5, "%+.1f dB"),
+            ("out_gain_db", "输出增益", -12, 18, 0.5, "%+.1f 分贝"),
         ]
         for key, label, lo, hi, step, fmt in specs:
             init = self.cfg["params"].get(key, 0)
@@ -417,10 +417,10 @@ class App:
         self._style_limiter(par)
 
         # meters ---------------------------------------------------------
-        met = self._card(body, "电平 / 状态", note="48 kHz")
-        self.m_in = Meter(met, "IN", "#5C6496", bg=C["card"])
+        met = self._card(body, "电平 / 状态", note="48 千赫")
+        self.m_in = Meter(met, "输入", "#5C6496", bg=C["card"])
         self.m_in.pack(fill="x")
-        self.m_out = Meter(met, "OUT", "#8B98F0", bg=C["card"])
+        self.m_out = Meter(met, "输出", "#8B98F0", bg=C["card"])
         self.m_out.pack(fill="x", pady=(2, 0))
         self.stats = StatStrip(met, bg=C["card"])
         self.stats.pack(fill="x", pady=(5, 0))
@@ -435,7 +435,7 @@ class App:
 
         sub = tk.Frame(foot, bg=C["bg"])
         sub.pack(fill="x", pady=(7, 0))
-        self.bypass_btn = ChipButton(sub, "旁通 A/B   Ctrl+Alt+B", bg=C["bg"])
+        self.bypass_btn = ChipButton(sub, "旁通对比   Ctrl+Alt+B", bg=C["bg"])
         self.bypass_btn.pack(side="left")
         self.bypass_btn.bind_click(self.toggle_bypass)
         self.save_btn = ChipButton(sub, "保存设置", bg=C["bg"])
@@ -508,7 +508,7 @@ class App:
         self.engine.set_bypass(not self.engine.bypass)
         on = self.engine.bypass
         self.bypass_btn.configure(fg=C["warn"] if on else C["faint"],
-                                  text=("旁通中（原声）  Ctrl+Alt+B" if on else "旁通 A/B   Ctrl+Alt+B"))
+                                  text=("旁通中（原声）  Ctrl+Alt+B" if on else "旁通对比   Ctrl+Alt+B"))
 
     # ---------------------------------------------------------------- engine
     def toggle_run(self):
@@ -569,7 +569,7 @@ class App:
     def _sync_ui_stopped(self):
         self._set_state("未运行", C["dim"], C["faint"])
         self._btn("idle")
-        self.bypass_btn.configure(fg=C["faint"], text="旁通 A/B   Ctrl+Alt+B")
+        self.bypass_btn.configure(fg=C["faint"], text="旁通对比   Ctrl+Alt+B")
         self.stats.reset()
         self._update_hint()
 
@@ -577,7 +577,7 @@ class App:
         mode = self.seg.value
         if mode == "process":
             if not getattr(self, "_procs", None):
-                txt = "没找到出声进程：点「选择进程」手动指定 exe，或进游戏后点「刷新」。"
+                txt = "没找到出声进程：点「选择进程」手动选择程序，或进游戏后点「刷新」。"
             else:
                 txt = "只抓该进程音频，原声压到 3% 再由本程序补回，避免双份声音。"
         elif mode == "device":
@@ -622,7 +622,7 @@ class App:
                 tag = "   ← 手动指定"
             elif n.lower() in winproc.GAME_EXES:
                 tag = "   ← 游戏"
-            labels.append("%s  ·  PID %d%s" % (n, p, tag))
+            labels.append("%s  ·  进程号 %d%s" % (n, p, tag))
         self.proc_box.configure(values=labels or ["未检测到出声进程 · 点「选择进程」"])
         # keep the existing choice instead of jumping back to the first row
         pos = next((i for i, (p, _) in enumerate(rows) if p == prev_pid), 0)

@@ -276,14 +276,14 @@ class Hero(tk.Canvas):
         self.create_image(0, 0, anchor="nw", image=aura(260, self.H, "#8FA0FF", bg, 60))
         self.create_image(0, 2, anchor="nw",
                           image=vgrad(44, 44, 12, "#272B4A", "#171A2B", "#46507E", bg))
-        self.create_text(22, 24, text="FB", fill="#E9ECFF", font=(FONT_TITLE, 13))
-        self._title = self.create_text(58, 7, anchor="nw", text="FootstepBoost",
+        self.create_text(22, 24, text="声", fill="#E9ECFF", font=(FONT_TITLE, 14))
+        self._title = self.create_text(58, 7, anchor="nw", text="PUBG脚步声增强",
                                        fill=P["bright"], font=(FONT_TITLE, 17))
-        tw = measure("FootstepBoost", (FONT_TITLE, 17))
+        tw = measure("PUBG脚步声增强", (FONT_TITLE, 17))
         self.create_image(58 + tw + 8, 11, anchor="nw",
                           image=rounded(38, 17, 8, "#1E2234", "#3B4166", 1, bg))
         self.create_text(58 + tw + 27, 20, text=version, fill="#A9B4FF", font=(FONT_NUM, 7))
-        self.create_text(58, 36, anchor="nw", text="足音增强 · 只处理音频流",
+        self.create_text(58, 36, anchor="nw", text="只处理音频流 · 实时增强",
                          fill="#7C7F8E", font=(FONT, 8))
         self._px = width - 104
         self._pill_w = 104
@@ -518,7 +518,7 @@ class ControlRow(tk.Canvas):
 
     H = 28
 
-    def __init__(self, master, label, vmin, vmax, value, step=0.1, fmt="%+.1f dB",
+    def __init__(self, master, label, vmin, vmax, value, step=0.1, fmt="%+.1f 分贝",
                  width=460, on_change=None, value_w=62, bg=P["card"], label_w=0):
         super().__init__(master, height=self.H, bg=bg, highlightthickness=0, bd=0,
                          cursor="hand2")
@@ -730,7 +730,7 @@ class Meter(tk.Canvas):
         px = x0 + int((x1 - x0) * self.peak)
         if px > x0 + 4:
             self.create_line(px, mid - 7, px, mid + 7, fill="#E9EBF6", width=1)
-        txt = "−∞ dB" if self._db is None else "%d dB" % round(self._db)
+        txt = "−∞ 分贝" if self._db is None else "%d 分贝" % round(self._db)
         clip = self._db is not None and self._db > -0.8
         self.create_text(w - 2, mid, anchor="e", text=txt,
                          fill=(P["err"] if clip else "#8D91A4"), font=(FONT_NUM, 8))
@@ -744,24 +744,24 @@ class StatStrip(tk.Canvas):
     def __init__(self, master, bg=P["card"], width=460):
         super().__init__(master, height=self.H, bg=bg, highlightthickness=0, bd=0, width=width)
         self._bg = bg
-        self._vals = ("-- ms", "--", "-- ms")
+        self._vals = ("-- 毫秒", "--", "-- 毫秒")
         self._under = 0
         self.bind("<Configure>", lambda e: self._draw())
 
     def set_values(self, latency, cpu, buffer_ms, under=0):
-        self._vals = ("%.0f ms" % latency, "%.1f %%" % (cpu * 100), "%.0f ms" % buffer_ms)
+        self._vals = ("%.0f 毫秒" % latency, "%.1f %%" % (cpu * 100), "%.0f 毫秒" % buffer_ms)
         self._under = under
         self._draw()
 
     def reset(self):
-        self._vals = ("-- ms", "--", "-- ms")
+        self._vals = ("-- 毫秒", "--", "-- 毫秒")
         self._under = 0
         self._draw()
 
     def _draw(self):
         self.delete("all")
         w = max(120, self.winfo_width())
-        labels = ("延迟", "CPU", "缓冲")
+        labels = ("延迟", "处理器", "缓冲")
         for i in range(3):
             x = w * i / 3
             if i:
