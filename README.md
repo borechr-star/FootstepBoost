@@ -2,8 +2,8 @@
 
 # PUBG脚步声增强（FootstepBoost）
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-96A4FF.svg)](LICENSE)
-![Platform](https://img.shields.io/badge/platform-Windows-0078D6.svg)
+[![许可证：MIT](https://img.shields.io/badge/License-MIT-96A4FF.svg)](LICENSE)
+![平台：Windows](https://img.shields.io/badge/platform-Windows-0078D6.svg)
 
 基于 WASAPI 进程回环的实时音频后处理器，用于增强 PUBG 中的脚步声，并抑制枪声与载具噪音。
 
@@ -11,13 +11,13 @@
 
 ## 下载
 
-[**Releases → 最新版**](../../releases/latest)
+[**发布页 → 最新版**](../../releases/latest)
 
 - 单文件 `FootstepBoost.exe`，约 60 MB，免安装
 - 首次启动解包约 2–3 秒
 - 未签名，Windows SmartScreen 提示时选择「更多信息 → 仍要运行」
 
-![preview](docs/preview.png)
+![界面预览](docs/preview.png)
 
 ## 界面
 
@@ -40,7 +40,7 @@ v3.3 界面使用 Tkinter Canvas 自绘，配色为近黑藏青底（`#05070D`�
 - **载具抑制**：低频持续主导且非瞬态的声响判定为引擎 / 轮胎，按低频→中频→高频递减压制
 - **立体声宽**：Mid/Side 处理，调整左右通道差异
 - **前瞻限幅**：使用同一路前瞻信号做增益决策，降低连发时的硬削顶
-- **进程选择**：自动汇总正在出声的进程，支持按名称或进程号搜索，并记住上次选择的 exe 名称
+- **进程选择**：自动汇总正在出声的进程，支持按名称或进程号搜索，并记住上次选择的程序名称
 - **配置恢复**：退出或异常退出后还原被压低的游戏会话音量
 
 ## 处理链
@@ -97,9 +97,9 @@ WASAPI 进程回环只抓取目标进程及其子进程的音频。由于回环�
 - 列出系统全部进程，可按名称或进程号搜索
 - 「出声」列标记当前存在音频会话的进程，默认排在前面
 - 双击选中后，目标标签显示「手动指定」，并排列在下拉框首位
-- 程序记住 exe 名称，下次启动自动重新查找
+- 程序记住程序名称，下次启动自动重新查找
 
-![picker](docs/picker.png)
+![选择进程对话框](docs/picker.png)
 
 ### 参数
 
@@ -173,7 +173,7 @@ WASAPI 进程回环只抓取目标进程及其子进程的音频。由于回环�
 
 **Windows 提示未知发布者**
 
-exe 未签名，SmartScreen 中选择「更多信息 → 仍要运行」。
+程序未签名，SmartScreen 中选择「更多信息 → 仍要运行」。
 
 **退出后游戏声音变小**
 
@@ -199,7 +199,7 @@ v3 的滑杆含义与 v2 一致，程序会沿用已有参数；需要恢复默�
 .\build.ps1 -Python "C:\Path\To\python.exe"
 ```
 
-产物为 `dist\FootstepBoost.exe`，单文件约 60 MB，首次启动解包约 2–3 秒。发布时作为 Release 附件上传，不进入主仓库。
+产物为 `dist\FootstepBoost.exe`，单文件约 60 MB，首次启动解包约 2–3 秒。发布时作为发布附件上传，不进入主仓库。
 
 依赖：`numpy`、`scipy`、`sounddevice`、`pyinstaller`，详见 `requirements.txt`。
 
@@ -223,7 +223,7 @@ FootstepBoost/
 │  ├─ grab_ui.py       # 抓取主界面
 │  └─ grab_picker.py   # 抓取选进程对话框
 ├─ assets/             # 图标
-└─ dist/               # 打包输出（gitignore），exe 见 Releases
+└─ dist/               # 打包输出（gitignore），程序见发布页
 ```
 
 ## 兼容性与限制
@@ -241,6 +241,6 @@ FootstepBoost/
 
 使用前请确认所在平台与游戏的服务条款；因使用本工具产生的后果由使用者自行承担。
 
-## License
+## 许可证
 
 [MIT](LICENSE) © 2026 chenbanruo32-star
