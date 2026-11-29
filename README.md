@@ -2,8 +2,7 @@
 
 # PUBG脚步声增强（FootstepBoost）
 
-[![许可证：MIT](https://img.shields.io/badge/License-MIT-96A4FF.svg)](LICENSE)
-![平台：Windows](https://img.shields.io/badge/platform-Windows-0078D6.svg)
+[**许可证：MIT**](LICENSE) · **平台：Windows**
 
 基于 WASAPI 进程回环的实时音频后处理器，用于增强 PUBG 中的脚步声，并抑制枪声与载具噪音。
 
