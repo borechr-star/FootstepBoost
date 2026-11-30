@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Rounded dark UI kit for FootstepBoost — v3.3 "instrument" pass.
+"""Rounded dark UI kit for FootstepBoost — v3.4 "instrument" pass.
 
 Compared with the first NeverwinMenu-derived skin this version adds:
   * soft drop shadows and a 1 px top highlight under every card
@@ -218,8 +218,8 @@ def aura(w, h, color, under, alpha=52):
 class Card(tk.Canvas):
     """Rounded panel: accent tick + caption on the left, technical note right."""
 
-    SHADOW = 9
-    BODY_Y = 35
+    SHADOW = 8
+    BODY_Y = 31
 
     def __init__(self, master, title, width, bg=P["root"], fill=P["card"], pad=15,
                  r=14, note=""):
@@ -228,12 +228,12 @@ class Card(tk.Canvas):
         self._fill, self._pad, self._r, self._bgc = fill, pad, r, bg
         self._body_h = 10
         self._img = self.create_image(0, 0, anchor="nw")
-        self._bar = self.create_rectangle(pad, 11, pad + 3, 24, fill=P["accent"], width=0)
-        self._cap = self.create_text(pad + 11, 9, anchor="nw", text=title,
+        self._bar = self.create_rectangle(pad, 9, pad + 3, 22, fill=P["accent"], width=0)
+        self._cap = self.create_text(pad + 11, 7, anchor="nw", text=title,
                                      fill=P["caption"], font=(FONT, 9, "bold"))
-        self._note = self.create_text(width - pad, 16, anchor="e", text=note,
+        self._note = self.create_text(width - pad, 13, anchor="e", text=note,
                                       fill="#5E6170", font=(FONT_NUM, 7))
-        self._sep = self.create_line(pad, 30, width - pad, 30, fill="#21232D")
+        self._sep = self.create_line(pad, 26, width - pad, 26, fill="#21232D")
         self.body = tk.Frame(self, bg=fill, bd=0, highlightthickness=0)
         self._win = self.create_window(pad, self.BODY_Y, window=self.body, anchor="nw",
                                        width=width - 2 * pad)
@@ -246,17 +246,17 @@ class Card(tk.Canvas):
         self.itemconfigure(self._img, image=card_panel(w, h - self.SHADOW, self._r,
                                                       self._fill, P["line"], self._bgc,
                                                       self.SHADOW))
-        self.coords(self._bar, self._pad, 11, self._pad + 3, 24)
-        self.coords(self._cap, self._pad + 11, 9)
-        self.coords(self._note, w - self._pad, 16)
-        self.coords(self._sep, self._pad, 30, w - self._pad, 30)
+        self.coords(self._bar, self._pad, 9, self._pad + 3, 22)
+        self.coords(self._cap, self._pad + 11, 7)
+        self.coords(self._note, w - self._pad, 13)
+        self.coords(self._sep, self._pad, 26, w - self._pad, 26)
         self.itemconfigure(self._win, width=w - 2 * self._pad)
 
     def _on_resize(self, e):
         self._paint()
 
     def _on_body(self, e):
-        need = self.BODY_Y + e.height + 13 + self.SHADOW
+        need = self.BODY_Y + e.height + 9 + self.SHADOW
         if abs(need - int(self.cget("height"))) > 0:
             self.configure(height=need)
         self._paint()
@@ -266,9 +266,9 @@ class Card(tk.Canvas):
 class Hero(tk.Canvas):
     """Brand block, version chip, tagline and the live status pill."""
 
-    H = 64
+    H = 58
 
-    def __init__(self, master, width, version="v3.3", bg=P["root"]):
+    def __init__(self, master, width, version="v3.4", bg=P["root"]):
         super().__init__(master, width=width, height=self.H, bg=bg,
                          highlightthickness=0, bd=0)
         self._bg = bg
@@ -277,30 +277,29 @@ class Hero(tk.Canvas):
         self.create_image(0, 2, anchor="nw",
                           image=vgrad(44, 44, 12, "#272B4A", "#171A2B", "#46507E", bg))
         self.create_text(22, 24, text="声", fill="#E9ECFF", font=(FONT_TITLE, 14))
-        self._title = self.create_text(58, 7, anchor="nw", text="PUBG脚步声增强",
+        self._title = self.create_text(58, 5, anchor="nw", text="PUBG脚步声增强",
                                        fill=P["bright"], font=(FONT_TITLE, 17))
         tw = measure("PUBG脚步声增强", (FONT_TITLE, 17))
-        self.create_image(58 + tw + 8, 11, anchor="nw",
+        self.create_image(58 + tw + 8, 9, anchor="nw",
                           image=rounded(38, 17, 8, "#1E2234", "#3B4166", 1, bg))
-        self.create_text(58 + tw + 27, 20, text=version, fill="#A9B4FF", font=(FONT_NUM, 7))
-        self.create_text(58, 36, anchor="nw", text="只处理音频流 · 实时增强",
+        self.create_text(58 + tw + 27, 18, text=version, fill="#A9B4FF", font=(FONT_NUM, 7))
+        self.create_text(58, 32, anchor="nw", text="只处理音频流 · 实时增强",
                          fill="#7C7F8E", font=(FONT, 8))
         self._px = width - 104
         self._pill_w = 104
-        self.create_image(self._px, 17, anchor="nw",
+        self.create_image(self._px, 14, anchor="nw",
                           image=rounded(self._pill_w, 26, 13, "#101219", "#2A2C38", 1, bg))
         self._dot = self.create_image(0, 0, anchor="center",
                                       image=dot(7, P["faint"], "#101219"))
         self._txt = self.create_text(0, 0, anchor="w", text="未运行",
                                      fill=P["dim"], font=(FONT, 8))
         self.set_state("未运行", P["dim"], P["faint"])
-
     def set_state(self, text, fg, dot_color=None):
         tw = measure(text, (FONT, 8))
         group = 7 + 8 + tw
         left = self._px + (self._pill_w - group) / 2
-        self.coords(self._dot, left + 3.5, 30)
-        self.coords(self._txt, left + 15, 30)
+        self.coords(self._dot, left + 3.5, 27)
+        self.coords(self._txt, left + 15, 27)
         self.itemconfigure(self._txt, text=text, fill=fg)
         self.itemconfigure(self._dot, image=dot(7, dot_color or fg, "#101219"))
 
@@ -393,6 +392,7 @@ class ChipButton(tk.Canvas):
                          cursor="hand2")
         self._text, self._bgc, self._pad = text, bg, pad
         self._accent = accent
+        self._enabled = True
         self._fg = fg or (P["accent_soft"] if accent else P["dim"])
         self._hover = False
         self._line = self.create_image(0, 0, anchor="nw")
@@ -407,21 +407,39 @@ class ChipButton(tk.Canvas):
 
     def _paint(self):
         w = max(20, self.winfo_width())
-        if self._accent:
+        if not self._enabled:
+            fill, border, fg = "#14161F", "#212330", "#4B4E5D"
+        elif self._accent:
             fill = "#20243F" if not self._hover else "#272C4C"
             border = "#4E57A8" if not self._hover else "#6672D6"
+            fg = self._fg
         else:
             fill = "#171922" if not self._hover else "#1E202B"
             border = "#2B2D3A" if not self._hover else "#3B3E52"
+            fg = self._fg
         self.itemconfigure(self._line, image=rounded(w, self.H, 13, fill, border, 1, self._bgc))
+        self.itemconfigure(self._txt, fill=fg)
         self.coords(self._txt, w / 2, self.H / 2 + 1)
 
     def _enter(self, e):
-        self._hover = True
-        self._paint()
+        if self._enabled:
+            self._hover = True
+            self._paint()
 
     def _leave(self, e):
         self._hover = False
+        self._paint()
+
+    def set_enabled(self, on):
+        self._enabled = bool(on)
+        try:
+            self.configure(cursor="hand2" if self._enabled else "arrow")
+        except Exception:
+            pass
+        self._paint()
+
+    def set_accent(self, on):
+        self._accent = bool(on)
         self._paint()
 
     def configure(self, text=None, fg=None, **kw):
@@ -435,7 +453,7 @@ class ChipButton(tk.Canvas):
         return super().configure(**kw)
 
     def bind_click(self, fn):
-        self.bind("<Button-1>", lambda e: fn())
+        self.bind("<Button-1>", lambda e: fn() if self._enabled else None)
 
 
 # --------------------------------------------------------------------- chips
@@ -454,6 +472,7 @@ class Segmented(tk.Canvas):
         self._bg, self._padx, self._fs, self._gap = bg, padx, font_size, gap
         self._hit = []
         self._hover = None
+        self._enabled = True
         self.bind("<Button-1>", self._click)
         self.bind("<Motion>", self._motion)
         self.bind("<Leave>", self._leave)
@@ -470,14 +489,19 @@ class Segmented(tk.Canvas):
         for key, label in self._items:
             w = self._w_of(label)
             on = key == self.value
-            hot = key == self._hover and not on
-            fill = "#252A4C" if on else ("#20222E" if hot else "#181A23")
-            border = "#6572DA" if on else ("#383B50" if hot else "#292B38")
+            hot = key == self._hover and not on and self._enabled
+            if not self._enabled:
+                fill = "#20233A" if on else "#161821"
+                border = "#3A4170" if on else "#22242F"
+                fg = "#8C96D6" if on else "#4C4F5D"
+            else:
+                fill = "#252A4C" if on else ("#20222E" if hot else "#181A23")
+                border = "#6572DA" if on else ("#383B50" if hot else "#292B38")
+                fg = (P["accent_soft"] if on else ("#C6C9D6" if hot else P["dim"]))
             img = rounded(w, h, 8, fill, border, 1, self._bg)
             self.create_image(x, y, anchor="nw", image=img)
             self.create_text(x + w / 2, y + h / 2 + 1, text=label,
-                             fill=(P["accent_soft"] if on else
-                                   ("#C6C9D6" if hot else P["dim"])),
+                             fill=fg,
                              font=(FONT, self._fs, "bold" if on else "normal"))
             self._hit.append((x, x + w, key))
             x += w + self._gap
@@ -501,9 +525,21 @@ class Segmented(tk.Canvas):
             self._redraw()
 
     def _click(self, e):
+        if not self._enabled:
+            return
         key = self._at(e.x)
         if key is not None and key != self.value:
             self.select(key)
+
+    def set_enabled(self, on):
+        self._enabled = bool(on)
+        try:
+            self.configure(cursor="hand2" if self._enabled else "arrow")
+        except Exception:
+            pass
+        if not self._enabled:
+            self._hover = None
+        self._redraw()
 
     def select(self, key, notify=True):
         self.value = key
@@ -516,10 +552,10 @@ class Segmented(tk.Canvas):
 class ControlRow(tk.Canvas):
     """Caption, rounded track, glossy fill, halo knob and a stateful value pill."""
 
-    H = 28
+    H = 26
 
     def __init__(self, master, label, vmin, vmax, value, step=0.1, fmt="%+.1f 分贝",
-                 width=460, on_change=None, value_w=62, bg=P["card"], label_w=0):
+                 width=460, on_change=None, value_w=70, bg=P["card"], label_w=0):
         super().__init__(master, height=self.H, bg=bg, highlightthickness=0, bd=0,
                          cursor="hand2")
         self.label, self.vmin, self.vmax, self.step = label, float(vmin), float(vmax), step
@@ -687,9 +723,9 @@ class Switch(tk.Canvas):
 
 # --------------------------------------------------------------------- meters
 class Meter(tk.Canvas):
-    """Level bar with dB read-out, peak hold marker and a clip dot."""
+    """Level bar with dB ticks, a peak-hold marker and a clip dot."""
 
-    H = 24
+    H = 26
 
     def __init__(self, master, label, color, width=460, bg=P["card"]):
         super().__init__(master, height=self.H, bg=bg, highlightthickness=0, bd=0, width=width)
@@ -698,6 +734,7 @@ class Meter(tk.Canvas):
         self.level = 0.0
         self.peak = 0.0
         self._db = None
+        self._clip = False
         self.bind("<Configure>", lambda e: self._draw())
 
     def tick(self, rms):
@@ -706,11 +743,13 @@ class Meter(tk.Canvas):
         self.level = self.level * 0.72 + frac * 0.28
         self.peak = max(self.peak * 0.94, self.level)
         self._db = db if rms > 1e-4 else None
+        self._clip = self._db is not None and db > -0.3
         self._draw()
 
     def reset(self):
         self.level = self.peak = 0.0
         self._db = None
+        self._clip = False
         self._draw()
 
     def _draw(self):
@@ -718,8 +757,8 @@ class Meter(tk.Canvas):
         w = max(120, self.winfo_width())
         mid = self.H // 2
         self.create_text(0, mid, anchor="w", text=self._label, fill="#727588",
-                         font=(FONT_NUM, 8, "bold"))
-        x0, x1 = 30, w - 58
+                         font=(FONT, 8, "bold"))
+        x0, x1 = 34, w - 60
         self.create_image(x0, mid, anchor="w",
                           image=rounded(max(6, x1 - x0), 8, 4, P["track"], None, 0, self._bg))
         if self.level > 0.004:
@@ -727,19 +766,24 @@ class Meter(tk.Canvas):
             self.create_rectangle(x0 + 3, mid - 3, fx, mid + 3, fill=self._color, width=0)
             self.create_rectangle(x0 + 3, mid - 3, fx, mid - 2,
                                   fill=lift(self._color, 28), width=0)
+        # -48 / -36 / -24 / -12 dB notches, drawn on top so the scale stays readable
+        for db in (-48, -36, -24, -12):
+            tx = x0 + (x1 - x0) * ((db + 60) / 60.0)
+            self.create_line(tx, mid - 4, tx, mid + 4, fill="#0C0E15", width=1)
         px = x0 + int((x1 - x0) * self.peak)
         if px > x0 + 4:
-            self.create_line(px, mid - 7, px, mid + 7, fill="#E9EBF6", width=1)
+            self.create_line(px, mid - 6, px, mid + 6, fill="#AEB3C8", width=1)
+        if self._clip:
+            self.create_image(x0 - 7, mid, anchor="center", image=dot(5, P["err"], self._bg))
         txt = "−∞ 分贝" if self._db is None else "%d 分贝" % round(self._db)
-        clip = self._db is not None and self._db > -0.8
         self.create_text(w - 2, mid, anchor="e", text=txt,
-                         fill=(P["err"] if clip else "#8D91A4"), font=(FONT_NUM, 8))
+                         fill=(P["err"] if self._clip else "#8D91A4"), font=(FONT_NUM, 8))
 
 
 class StatStrip(tk.Canvas):
     """Three tabular read-outs separated by hairlines."""
 
-    H = 40
+    H = 41
 
     def __init__(self, master, bg=P["card"], width=460):
         super().__init__(master, height=self.H, bg=bg, highlightthickness=0, bd=0, width=width)
@@ -764,16 +808,22 @@ class StatStrip(tk.Canvas):
         labels = ("延迟", "处理器", "缓冲")
         for i in range(3):
             x = w * i / 3
+            x0 = (x + 2) if i else 0
             if i:
-                self.create_line(x, 5, x, self.H - 5, fill="#232530")
-            self.create_text((x + 6) if i else 0, 5, anchor="nw",
+                self.create_line(x, 4, x, self.H - 4, fill="#2A2D3B")
+            self.create_text(x0, 3, anchor="nw",
                              text=(labels[i] if i != 0 or not self._under
                                    else "%s · 欠载 %d" % (labels[i], self._under)),
                              fill=("#F2C97D" if (i == 0 and self._under) else "#7C7F90"),
                              font=(FONT, 8))
-            self.create_text((x + 6) if i else 0, 18, anchor="nw", text=self._vals[i],
-                             fill=(P["warn"] if (i == 0 and self._under) else "#E9EAF0"),
-                             font=(FONT_NUM, 12, "bold"))
+            raw = self._vals[i]
+            num, _, unit = raw.partition(" ")
+            col = P["warn"] if (i == 0 and self._under) else "#E9EAF0"
+            self.create_text(x0, 35, anchor="sw", text=num,
+                             fill=col, font=(FONT_NUM, 13, "bold"))
+            if unit:
+                self.create_text(x0 + measure(num, (FONT_NUM, 13, "bold")) + 4, 34,
+                                 anchor="sw", text=unit, fill="#858998", font=(FONT, 8))
 
 
 # --------------------------------------------------------------------- select

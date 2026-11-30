@@ -15,7 +15,7 @@ if (-not $Python) {
 }
 if (-not $Python) { throw "未找到 Python，请用 -Python 指定解释器路径" }
 
-& $Python -c "import tkinter, sys; assert sys.maxsize -gt 2**32; print('Python 环境正常', sys.version.split()[0])"
+& $Python -c "import tkinter, sys; assert sys.maxsize > 2**32; print('Python 环境正常', sys.version.split()[0])"
 
 if (-not (Test-Path "$Venv\Scripts\python.exe")) {
     Write-Host "创建构建 venv: $Venv"

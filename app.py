@@ -19,6 +19,8 @@ from ui_theme import (P, FONT, FONT_NUM, FONT_TITLE, Card, ChipButton, ControlRo
                       init_ttk, reset as ui_reset)
 
 APP_NAME = "FootstepBoost"
+VERSION = "3.4"
+VERSION_TAG = "v" + VERSION
 CONFIG_DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "FootstepBoost")
 CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
 
@@ -36,6 +38,8 @@ DEFAULTS = {
     "pid": None,
     "device_id": None,
     "out_device": None,
+    "out_device_name": "",
+    "pick_name": "",
     "duck": True,
     "duck_level": 0.03,
     "params": dict(dsp.PRESETS["arena"], preset="arena", limiter=True),
@@ -267,7 +271,7 @@ class App:
         self.root = tk.Tk()
         ui_reset()
         init_ttk(self.root)
-        self.root.title("PUBG脚步声增强 v3.3")
+        self.root.title("PUBG脚步声增强 " + VERSION_TAG)
         self.root.configure(bg=C["bg"])
         self.root.geometry("%dx%d" % (self.W, self.H))
         self.root.resizable(False, False)
@@ -276,8 +280,11 @@ class App:
         except Exception:
             pass
         self.starting = False
+        self._save_job = None
+        self._save_seq = 0
         self._build()
         self._btn("idle")
+        self._apply_mode_ui(self.cfg.get("mode", "process"))
         self.root.after(160, self._fit_height)
         self._dark_titlebar()
         self._restore_leftovers()
@@ -318,9 +325,13 @@ class App:
         """One-shot: shrink/grow to exactly what the laid-out cards need."""
         self.root.update_idletasks()
         h = self.root.winfo_reqheight()
+        limit = max(600, self.root.winfo_screenheight() - 80)
+        h = min(h, limit)
         if h > 400 and abs(h - self.root.winfo_height()) > 2:
             self.H = h
-            self.root.geometry("%dx%d" % (self.W, self.H))
+            x = max(0, (self.root.winfo_screenwidth() - self.W) // 2)
+            y = max(0, (self.root.winfo_screenheight() - self.H) // 2 - 24)
+            self.root.geometry("%dx%d+%d+%d" % (self.W, self.H, x, y))
 
     def _btn(self, kind):
         states = {
@@ -329,15 +340,67 @@ class App:
             "start": ("启动中…", "#20222C", "#8C8FA0", "#343746"),
         }
         text, fill, fg, border = states[kind]
+        seg = getattr(self, "seg", None)
+        if seg is not None and seg.value == "test":
+            text = {"idle": "开始试听", "run": "停止试听", "start": "启动中…"}[kind]
         self.main_btn.configure(text=text, bg=fill, fg=fg, border=border)
 
     def _set_state(self, text, fg, dot_color=None):
         self.hero.set_state(text, fg, dot_color or fg)
 
-    def _save_clicked(self):
+    # settings persist on their own; the footer only reports it
+    def _autosave(self, delay=600):
+        self._save_seq += 1
+        seq = self._save_seq
+        if self._save_job:
+            try:
+                self.root.after_cancel(self._save_job)
+            except Exception:
+                pass
+        self._save_job = self.root.after(delay, lambda: self._flush_save(seq))
+
+    def _flush_save(self, seq=None):
+        self._save_job = None
         save_config(self.cfg)
-        self.save_btn.configure(text="已保存", fg=C["ok"])
-        self.root.after(1600, lambda: self.save_btn.configure(text="保存设置", fg=C["faint"]))
+        if seq is not None and seq != self._save_seq:
+            return
+        self.save_state.configure(text="已保存", fg=C["ok"])
+        self.root.after(1500, lambda: self.save_state.configure(
+            text="设置自动保存", fg="#4E5162"))
+
+    def _apply_mode_ui(self, mode):
+        """Test mode has no target to pick; device mode picks an endpoint,
+        not a process. Hide what cannot be used instead of greying it out."""
+        if mode == "test":
+            self.t_label.configure(text="音源")
+            self.proc_box.pack_forget()
+            self.src_note.pack(side="left", fill="x", expand=True, padx=(2, 0))
+            self.t_act.pack_forget()
+        else:
+            self.src_note.pack_forget()
+            if not self.proc_box.winfo_manager():
+                self.proc_box.pack(side="left", fill="x", expand=True, padx=(2, 0))
+            if mode == "device":
+                self.t_label.configure(text="端点")
+                self.pick_btn.pack_forget()
+                self.refresh_btn.configure(text="刷新设备")
+                self.count_lbl.configure(text="")
+            else:
+                self.t_label.configure(text="目标")
+                if not self.pick_btn.winfo_manager():
+                    self.pick_btn.pack(side="left", before=self.refresh_btn)
+                self.refresh_btn.configure(text="刷新列表")
+            if not self.t_act.winfo_manager():
+                self.t_act.pack(fill="x", pady=(5, 0), before=self.out_row)
+
+    def _on_refresh(self):
+        if self.seg.value == "device":
+            self.refresh_devices()
+            self._fill_render_targets()
+        else:
+            self.refresh_processes()
+        self._update_hint()
+
 
     # ------------------------------------------------------------------ ui
     def _card(self, parent, title, note="", pady=(0, 1)):
@@ -352,9 +415,28 @@ class App:
 
     def _build(self):
         # header ---------------------------------------------------------
-        self.hero = Hero(self.root, width=self.W - 2 * self.PAD, bg=C["bg"], version="v3.3")
-        self.hero.pack(fill="x", padx=self.PAD, pady=(3, 6))
+        self.hero = Hero(self.root, width=self.W - 2 * self.PAD, bg=C["bg"], version=VERSION_TAG)
+        self.hero.pack(fill="x", padx=self.PAD, pady=(2, 5))
         self._set_state("未运行", C["dim"], C["faint"])
+
+        # footer first, anchored to the bottom edge: on a short screen the
+        # cards may run out of room, but the start button must never be cut off
+        foot = tk.Frame(self.root, bg=C["bg"])
+        foot.pack(side="bottom", fill="x", padx=self.PAD, pady=(1, 6))
+        self.main_btn = PillButton(foot, "开始增强", bg=C["bg"], fill="#7684E8",
+                                   fg="#0A0C14", border="#98A5FF", height=42)
+        self.main_btn.pack(fill="x")
+        self.main_btn.bind("<Button-1>", lambda e: self.toggle_run())
+
+        sub = tk.Frame(foot, bg=C["bg"])
+        sub.pack(fill="x", pady=(5, 0))
+        self.bypass_btn = ChipButton(sub, "旁通对比   Ctrl+Alt+B", bg=C["bg"])
+        self.bypass_btn.pack(side="left")
+        self.bypass_btn.bind_click(self.toggle_bypass)
+        self.bypass_btn.set_enabled(False)
+        self.save_state = tk.Label(sub, text="设置自动保存", bg=C["bg"], fg="#4E5162",
+                                   font=(FONT, 8))
+        self.save_state.pack(side="right")
 
         body = tk.Frame(self.root, bg=C["bg"])
         body.pack(fill="both", expand=True, padx=self.PAD)
@@ -365,29 +447,42 @@ class App:
                              self.cfg.get("mode", "process"), self._on_mode, bg=C["card"])
         self.seg.pack(anchor="w", pady=(0, 6))
 
-        row = self._row(src, pady=0)
-        tk.Label(row, text="目标", bg=C["card"], fg=C["faint"], font=(FONT, 8),
-                 width=4, anchor="w").pack(side="left")
-        self.proc_box = SelectField(row, bg=C["card"])
-        self.proc_box.pack(side="left", fill="x", expand=True, padx=(2, 6))
-        self.pick_btn = ChipButton(row, "选择进程", bg=C["card"], accent=True)
-        self.pick_btn.pack(side="left", pady=6)
-        self.pick_btn.bind_click(self.open_picker)
-        self.refresh_btn = ChipButton(row, "刷新", bg=C["card"])
-        self.refresh_btn.pack(side="left", padx=(6, 0), pady=6)
-        self.refresh_btn.bind_click(self.refresh_processes)
+        # one full-width select per line; actions get their own row so the
+        # dropdown is never squeezed by buttons
+        self.t_row = tk.Frame(src, bg=C["card"])
+        self.t_row.pack(fill="x")
+        self.t_label = tk.Label(self.t_row, text="目标", bg=C["card"], fg=C["faint"],
+                                font=(FONT, 8), width=4, anchor="w")
+        self.t_label.pack(side="left")
+        self.proc_box = SelectField(self.t_row, bg=C["card"])
+        self.proc_box.pack(side="left", fill="x", expand=True, padx=(2, 0))
+        self.src_note = tk.Label(self.t_row, text="内置合成素材（脚步 + 枪声），不需要选进程",
+                                 bg=C["card"], fg=C["dim"], font=(FONT, 9), anchor="w")
 
-        row2 = self._row(src, pady=(6, 0))
-        tk.Label(row2, text="输出", bg=C["card"], fg=C["faint"], font=(FONT, 8),
+        self.t_act = tk.Frame(src, bg=C["card"])
+        self.t_act.pack(fill="x", pady=(5, 0))
+        self.pick_btn = ChipButton(self.t_act, "选择进程", bg=C["card"], accent=True)
+        self.pick_btn.pack(side="left")
+        self.pick_btn.bind_click(self.open_picker)
+        self.refresh_btn = ChipButton(self.t_act, "刷新列表", bg=C["card"])
+        self.refresh_btn.pack(side="left", padx=(6, 0))
+        self.refresh_btn.bind_click(self._on_refresh)
+        self.count_lbl = tk.Label(self.t_act, text="", bg=C["card"], fg="#5E6170", font=(FONT, 8))
+        self.count_lbl.pack(side="right")
+
+        self.out_row = tk.Frame(src, bg=C["card"])
+        self.out_row.pack(fill="x", pady=(6, 0))
+        tk.Label(self.out_row, text="输出", bg=C["card"], fg=C["faint"], font=(FONT, 8),
                  width=4, anchor="w").pack(side="left")
-        self.out_box = SelectField(row2, bg=C["card"])
+        self.out_box = SelectField(self.out_row, bg=C["card"])
         self.out_box.pack(side="left", fill="x", expand=True, padx=(2, 0))
+        self.out_box.combo.bind("<<ComboboxSelected>>", self._on_out_device)
 
         self.hint = tk.Label(src, text="", bg=C["card"], fg=C["faint"], font=(FONT, 8), height=1,
                              anchor="w", justify="left", wraplength=self.W - 2 * self.PAD - 30)
         self.hint.pack(fill="x", pady=(6, 0))
 
-        # tuning: presets on top, then the seven parameters -----------------
+        # tuning: presets, then three labelled parameter groups -------------
         par = self._card(body, "调音", note="4 组预设")
         self.preset_seg = Segmented(par, PRESETS, self.cfg["params"].get("preset", "arena"),
                                     self._on_preset, bg=C["card"], padx=10, font_size=8, gap=6)
@@ -395,26 +490,34 @@ class App:
         self.preset_desc = tk.Label(par, text="", bg=C["card"], fg="#8B8E9D",
                                     font=(FONT, 8), anchor="w")
         self.preset_desc.pack(fill="x", pady=(0, 2))
-        tk.Frame(par, bg="#21232D", height=1).pack(fill="x", pady=(0, 1))
         self._refresh_preset_note()
 
         self.sliders = {}
-        specs = [
-            ("footstep_db", "脚步声增强", -2, 15, 0.5, "%+.1f 分贝"),
-            ("low_cut_db", "低频压制", 0, 12, 0.5, "-%.1f 分贝"),
-            ("lift_db", "安静提升", 0, 12, 0.5, "+%.1f 分贝"),
-            ("protect_db", "枪声保护", 0, 14, 0.5, "-%.1f 分贝"),
-            ("vehicle_db", "载具压抑", 0, 14, 0.5, "-%.1f 分贝"),
-            ("width", "立体声宽", 0.8, 2.0, 0.05, "%d%%"),
-            ("out_gain_db", "输出增益", -12, 18, 0.5, "%+.1f 分贝"),
+        groups = [
+            ("脚步", [
+                ("footstep_db", "脚步声增强", -2, 15, 0.5, "%+.1f 分贝"),
+                ("lift_db", "安静提升", 0, 12, 0.5, "+%.1f 分贝"),
+                ("low_cut_db", "低频压制", 0, 12, 0.5, "-%.1f 分贝"),
+            ]),
+            ("保护", [
+                ("protect_db", "枪声保护", 0, 14, 0.5, "-%.1f 分贝"),
+                ("vehicle_db", "载具压抑", 0, 14, 0.5, "-%.1f 分贝"),
+            ]),
+            ("空间与输出", [
+                ("width", "立体声宽", 0.8, 2.0, 0.05, "%.2f 倍"),
+                ("out_gain_db", "输出增益", -12, 18, 0.5, "%+.1f 分贝"),
+            ]),
         ]
-        for key, label, lo, hi, step, fmt in specs:
-            init = self.cfg["params"].get(key, 0)
-            s = ControlRow(par, label, lo, hi, init, step=step, fmt=fmt, label_w=76,
-                           on_change=lambda v, k=key: self._on_param(k, v))
-            s.pack(fill="x")
-            self.sliders[key] = (s, None, fmt)
-        self._style_limiter(par)
+        for gname, specs in groups:
+            self._group(par, gname)
+            for key, label, lo, hi, step, fmt in specs:
+                init = self.cfg["params"].get(key, 0)
+                s = ControlRow(par, label, lo, hi, init, step=step, fmt=fmt, label_w=76,
+                               on_change=lambda v, k=key: self._on_param(k, v))
+                s.pack(fill="x")
+                self.sliders[key] = (s, None, fmt)
+            if gname == "保护":
+                self._style_limiter(par)
 
         # meters ---------------------------------------------------------
         met = self._card(body, "电平 / 状态", note="48 千赫")
@@ -425,26 +528,16 @@ class App:
         self.stats = StatStrip(met, bg=C["card"])
         self.stats.pack(fill="x", pady=(5, 0))
 
-        # footer ---------------------------------------------------------
-        foot = tk.Frame(self.root, bg=C["bg"])
-        foot.pack(fill="x", padx=self.PAD, pady=(2, 8))
-        self.main_btn = PillButton(foot, "开始增强", bg=C["bg"], fill="#7684E8",
-                                   fg="#0A0C14", border="#98A5FF", height=44)
-        self.main_btn.pack(fill="x")
-        self.main_btn.bind("<Button-1>", lambda e: self.toggle_run())
-
-        sub = tk.Frame(foot, bg=C["bg"])
-        sub.pack(fill="x", pady=(7, 0))
-        self.bypass_btn = ChipButton(sub, "旁通对比   Ctrl+Alt+B", bg=C["bg"])
-        self.bypass_btn.pack(side="left")
-        self.bypass_btn.bind_click(self.toggle_bypass)
-        self.save_btn = ChipButton(sub, "保存设置", bg=C["bg"])
-        self.save_btn.pack(side="right")
-        self.save_btn.bind_click(self._save_clicked)
+    def _group(self, parent, title):
+        """Left caption with a hairline filling the rest of the row."""
+        r = tk.Frame(parent, bg=C["card"])
+        r.pack(fill="x", pady=(6, 1))
+        tk.Label(r, text=title, bg=C["card"], fg="#707385", font=(FONT, 8)).pack(side="left")
+        tk.Frame(r, bg="#20222C", height=1).pack(side="left", fill="x", expand=True, padx=(8, 0))
 
     def _style_limiter(self, par):
         r = tk.Frame(par, bg=C["card"])
-        r.pack(fill="x", pady=(5, 0))
+        r.pack(fill="x", pady=(3, 0))
         tk.Label(r, text="限幅器", bg=C["card"], fg=C["dim"], font=(FONT, 9)).pack(side="left")
         tk.Label(r, text="峰值保护 · 防削顶", bg=C["card"], fg=C["faint"],
                  font=(FONT, 8)).pack(side="left", padx=(8, 0))
@@ -453,12 +546,22 @@ class App:
         self.lim_var.pack(side="right")
     # ---------------------------------------------------------------- events
     def _on_mode(self, mode):
+        if self.engine.running:
+            # switching source mid-run would leave the UI describing something
+            # the engine is not doing; require a stop first
+            self.seg.select(self.cfg.get("mode", "process"), notify=False)
+            return
         self.cfg["mode"] = mode
+        self._apply_mode_ui(mode)
+        self._set_source_locked(self.engine.running)
         if mode == "device":
             self._fill_render_targets()
-        else:
+        elif mode == "process":
             self.refresh_processes()
+        self._btn("idle")
         self._update_hint()
+        self._autosave()
+        self.root.after(60, self._fit_height)
 
     def _on_preset(self, key):
         self.cfg["params"]["preset"] = key
@@ -474,6 +577,7 @@ class App:
                     self._show_val(k, v)
                 self._push_params()
         self._refresh_preset_note()
+        self._autosave()
 
     def _on_param(self, key, value):
         self.cfg["params"][key] = value
@@ -484,6 +588,7 @@ class App:
             self._refresh_preset_note()
         self._show_val(key, value)
         self._push_params()
+        self._autosave()
 
     def _refresh_preset_note(self):
         key = self.cfg["params"].get("preset", "arena")
@@ -492,9 +597,11 @@ class App:
 
     def _show_val(self, key, v):
         self.sliders[key][0].set_value(v)
+
     def _on_limiter(self):
         self.cfg["params"]["limiter"] = bool(self.lim_var.get())
         self._push_params()
+        self._autosave()
 
     def _push_params(self):
         p = dict(self.cfg["params"])
@@ -507,7 +614,7 @@ class App:
             return
         self.engine.set_bypass(not self.engine.bypass)
         on = self.engine.bypass
-        self.bypass_btn.configure(fg=C["warn"] if on else C["faint"],
+        self.bypass_btn.configure(fg=C["warn"] if on else C["dim"],
                                   text=("旁通中（原声）  Ctrl+Alt+B" if on else "旁通对比   Ctrl+Alt+B"))
 
     # ---------------------------------------------------------------- engine
@@ -524,15 +631,19 @@ class App:
         if mode == "process":
             pid = self._selected_pid()
             if not pid:
-                messagebox.showwarning("缺少目标", "先选择要增强的游戏进程（PUBG 启动后会自动出现）。")
+                self.hint.configure(text="先选一个目标进程 — 在列表里挑一个，或手动选择。", fg=C["warn"])
+                self.open_picker()
                 return
         elif mode == "device":
             device_id = self._selected_device_id()
             if not device_id:
-                messagebox.showwarning("缺少端点", "先选择要抓取的音频端点（例如 CABLE Output）。")
+                self.hint.configure(text="先选一个要抓取的音频端点（如 CABLE Output）。", fg=C["warn"])
                 return
         i = self.out_box.current()
         out_dev = self._out_devices[i][0] if 0 <= i < len(getattr(self, "_out_devices", [])) else None
+        if 0 <= i < len(getattr(self, "_out_devices", [])):
+            self.cfg["out_device"] = self._out_devices[i][0]
+            self.cfg["out_device_name"] = self._out_devices[i][1]
         cfg = dict(mode=mode, pid=pid, device_id=device_id, out_device=out_dev,
                    duck=self.cfg.get("duck", True) and mode == "process",
                    duck_level=self.cfg.get("duck_level", 0.03),
@@ -561,29 +672,52 @@ class App:
             self._set_state("启动失败", C["err"])
             messagebox.showerror("启动失败", friendly_error(self.engine.error))
 
+    def _set_source_locked(self, locked):
+        """While the engine runs, the source it was started with is frozen."""
+        self.seg.set_enabled(not locked)
+        try:
+            self.out_box.combo.configure(state="disabled" if locked else "readonly")
+        except Exception:
+            pass
+        self.refresh_btn.set_enabled(not locked)
+        self.pick_btn.set_enabled(not locked)
+
     def _sync_ui_running(self):
         self._set_state("运行中", C["ok"], C["ok"])
         self._btn("run")
+        self._set_source_locked(True)
+        self.bypass_btn.set_enabled(True)
+        self.bypass_btn.set_accent(True)
+        self.bypass_btn.configure(fg=C["accent_soft"], text="旁通对比   Ctrl+Alt+B")
         self._update_hint()
 
     def _sync_ui_stopped(self):
         self._set_state("未运行", C["dim"], C["faint"])
         self._btn("idle")
-        self.bypass_btn.configure(fg=C["faint"], text="旁通对比   Ctrl+Alt+B")
+        self._set_source_locked(False)
+        self.bypass_btn.set_accent(False)
+        self.bypass_btn.set_enabled(False)
+        self.bypass_btn.configure(text="旁通对比   Ctrl+Alt+B")
         self.stats.reset()
         self._update_hint()
 
     def _update_hint(self):
+        self.hint.configure(fg=C["faint"])
         mode = self.seg.value
         if mode == "process":
-            if not getattr(self, "_procs", None):
-                txt = "没找到出声进程：点「选择进程」手动选择程序，或进游戏后点「刷新」。"
+            n = len(getattr(self, "_procs", []) or [])
+            if self.engine.running:
+                txt = "运行中锁定音源；要换目标或模式，先点「停止增强」。"
+            elif not n:
+                txt = "① 启动 PUBG　② 点「刷新列表」　③ 点「开始增强」；列表为空时用「选择进程」。"
             else:
-                txt = "只抓该进程音频，原声压到 3% 再由本程序补回，避免双份声音。"
+                txt = "找到 %d 个在出声的进程；只抓选中的那个，原声压到 3%% 再由本程序补回。" % n
         elif mode == "device":
-            txt = "游戏输出设 CABLE Input，这里选 CABLE Output；不压低原声。"
+            txt = "游戏输出设为 CABLE Input，这里选 CABLE Output；此模式不压低原声。"
         else:
-            txt = "内置合成脚步与枪声，用来对比开启 / 旁通的效果。"
+            txt = ("正在播放内置素材；点「停止试听」结束，期间可用旁通对比。"
+                   if self.engine.running else
+                   "内置合成脚步与枪声，会从所选输出设备播放；运行中可用旁通对比。")
         self.hint.configure(text=txt)
 
     # ---------------------------------------------------------------- lists
@@ -630,6 +764,8 @@ class App:
             self.proc_box.current(pos)
         else:
             self.proc_box.current(0)
+        if self.seg.value == "process":
+            self.count_lbl.configure(text=("%d 个在出声" % len(rows)) if rows else "")
         self._update_hint()
 
     def open_picker(self):
@@ -663,13 +799,24 @@ class App:
         labels = ["%s" % n for _, n in self._out_devices]
         self.out_box.configure(values=labels)
         if labels:
-            default_index = default_output_index()
-            pos = next((i for i, (d, _) in enumerate(self._out_devices) if d == default_index), 0)
+            want = (self.cfg.get("out_device_name") or "").strip()
+            pos = next((i for i, (_, n) in enumerate(self._out_devices) if n == want), None)
+            if pos is None:
+                default_index = default_output_index()
+                pos = next((i for i, (d, _) in enumerate(self._out_devices)
+                            if d == default_index), 0)
             self.out_box.current(pos)
         try:
             self._render_devices = wasapi.list_render_devices()
         except Exception:
             self._render_devices = []
+
+    def _on_out_device(self, event=None):
+        i = self.out_box.current()
+        if 0 <= i < len(getattr(self, "_out_devices", [])):
+            self.cfg["out_device"] = self._out_devices[i][0]
+            self.cfg["out_device_name"] = self._out_devices[i][1]
+            self._autosave()
 
     def _selected_pid(self):
         i = self.proc_box.current()
@@ -685,6 +832,7 @@ class App:
         labels = [name for _, name in self._render_devices] or ["无可用端点"]
         self.proc_box.configure(values=labels)
         self.proc_box.current(0)
+        self.count_lbl.configure(text=("%d 个端点" % len(self._render_devices)) if self._render_devices else "")
 
     def _selected_device_id(self):
         # in device mode the "目标" combo lists render endpoints instead
