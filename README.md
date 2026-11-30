@@ -263,4 +263,4 @@ Free code signing provided by [SignPath.io](https://signpath.io), certificate by
 
 ## 许可证
 
-[MIT](LICENSE) © 2026 chenbanruo32-star
+[MIT](LICENSE) © 2026 borechr-star
