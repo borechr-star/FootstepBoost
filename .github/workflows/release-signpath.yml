@@ -1,16 +1,21 @@
 # Build FootstepBoost on GitHub-hosted Windows, submit the exe to SignPath for
 # Open Source code signing and attach the signed exe to the GitHub Release.
 #
+# The job is gated behind the repository variable SIGNPATH_ENABLED so that
+# normal tags do not run a half-configured workflow. Set the variable to
+# "true" after the SignPath setup is complete.
+#
 # One-time setup (after SignPath Foundation approval, see docs/SIGNPATH.md):
 #   1. Store the SignPath CI user API token as repo secret SIGNPATH_API_TOKEN
 #      (Settings -> Secrets and variables -> Actions -> New repository secret).
 #   2. Replace REPLACE_ORGANIZATION_ID and REPLACE_PROJECT_SLUG below.
-#   3. In SignPath, create project "footstepboost" with:
+#   3. Set the repository variable SIGNPATH_ENABLED = true.
+#   4. In SignPath, create project "footstepboost" with:
 #        - Artifact configuration: ZIP root -> FootstepBoost.exe (PE file),
 #          file metadata restrictions: ProductName = FootstepBoost,
 #          ProductVersion = <version> (keep in sync with assets/version_info.txt).
 #        - Signing policy "release-signing" with a manual approval step.
-#   4. Push a tag "v*" or run the workflow manually; approve the signing request
+#   5. Push a tag "v*" or run the workflow manually; approve the signing request
 #      in SignPath to complete the release.
 name: Build and Sign (SignPath)
 
@@ -32,6 +37,7 @@ jobs:
   build-and-sign:
     name: Build, sign and publish
     runs-on: windows-latest
+    if: ${{ vars.SIGNPATH_ENABLED == 'true' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4

@@ -71,6 +71,9 @@ Maintainer statement: I am the owner and maintainer of this repository.
 2. 编辑 `.github/workflows/release-signpath.yml`：
    - `organization-id`: 替换 `REPLACE_ORGANIZATION_ID`（SignPath 组织 ID）
    - `project-slug`: 替换 `REPLACE_PROJECT_SLUG`（如 `footstepboost`）
+3. GitHub 仓库 → Settings → Secrets and variables → Actions → Variables → New repository variable：
+   - 名称：`SIGNPATH_ENABLED`，值：`true`
+   - 工作流以该变量为总开关；配置完成前不会触发半配置的签名任务
 
 ## 五、日常发布流程
 
