@@ -25,6 +25,8 @@
 
 重新打包时用 `.\build.ps1 -Sign` 会自动复用证书库中的证书签名。
 
+项目正在申请 [SignPath Foundation](https://signpath.org) 的开源项目免费代码签名（公共信任链证书）；获批后，发布附件将由 CI 自动构建并签名，详见下文「代码签名政策」。
+
 ![界面预览](docs/preview.png)
 
 ## 界面
@@ -250,6 +252,15 @@ FootstepBoost/
 本项目仅进行系统层音频后处理：抓取指定进程的回环音频、执行增益与限幅、回放到输出设备。程序不读写游戏内存、不注入游戏进程、不修改游戏文件。
 
 使用前请确认所在平台与游戏的服务条款；因使用本工具产生的后果由使用者自行承担。
+
+## 代码签名政策（Code signing policy）
+
+Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+- 提交与审阅（Committers and reviewers）：仓库协作者（GitHub Members 权限组）
+- 签发批准（Approvers）：仓库所有者（GitHub Owner 权限组）
+- 隐私政策：This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it. 即程序不会向任何联网系统传输信息，除非用户或安装、操作者明确要求。
+- 签名在 CI 中自动执行（SignPath 签发策略 + 人工批准），签名证书由 SignPath Foundation 持有并托管。
 
 ## 许可证
 
