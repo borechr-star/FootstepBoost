@@ -1,0 +1,34 @@
+# UTF-8
+#
+# PyInstaller version resource for FootstepBoost.exe
+# Keep FileVersion / ProductVersion in sync with app.py VERSION on every release,
+# and with the file metadata restrictions in the SignPath artifact configuration.
+VSVersionInfo(
+  ffi=FixedFileInfo(
+    filevers=(3, 4, 0, 0),
+    prodvers=(3, 4, 0, 0),
+    mask=0x3f,
+    flags=0x0,
+    OS=0x40004,
+    fileType=0x1,
+    subtype=0x0,
+    date=(0, 0)
+  ),
+  kids=[
+    StringFileInfo(
+      [
+      StringTable(
+        u'080404B0',
+        [StringStruct(u'CompanyName', u'FootstepBoost Project'),
+        StringStruct(u'FileDescription', u'PUBG footsteps enhancer - system audio post-processing'),
+        StringStruct(u'FileVersion', u'3.4.0'),
+        StringStruct(u'InternalName', u'FootstepBoost'),
+        StringStruct(u'LegalCopyright', u'Copyright (c) 2026 FootstepBoost Project. MIT License.'),
+        StringStruct(u'OriginalFilename', u'FootstepBoost.exe'),
+        StringStruct(u'ProductName', u'FootstepBoost'),
+        StringStruct(u'ProductVersion', u'3.4.0')])
+      ])
+    ,
+    VarFileInfo([VarStruct(u'Translation', [1033, 1200])])
+  ]
+)

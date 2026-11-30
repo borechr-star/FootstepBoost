@@ -30,6 +30,7 @@ if (Test-Path dist\FootstepBoost.exe) { Remove-Item -Force dist\FootstepBoost.ex
 
 & $vpy -m PyInstaller --noconfirm --onefile --windowed --name FootstepBoost `
     --icon assets\icon.ico `
+    --version-file assets\version_info.txt `
     --add-data "assets\icon.ico;assets" `
     --collect-all sounddevice `
     --exclude-module matplotlib --exclude-module pandas `
