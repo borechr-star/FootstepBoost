@@ -19,7 +19,7 @@ from ui_theme import (P, FONT, FONT_NUM, FONT_TITLE, Card, ChipButton, ControlRo
                       init_ttk, reset as ui_reset)
 
 APP_NAME = "FootstepBoost"
-VERSION = "3.4"
+VERSION = "3.4.1"
 VERSION_TAG = "v" + VERSION
 CONFIG_DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "FootstepBoost")
 CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
@@ -322,15 +322,28 @@ class App:
             pass
 
     def _fit_height(self):
-        """One-shot: shrink/grow to exactly what the laid-out cards need."""
+        """One-shot: shrink/grow to exactly what the laid-out cards need.
+
+        Only the height is adjusted: the window keeps the top-left corner the
+        user put it at, so switching source mode no longer yanks it back to the
+        middle of the screen. The first fit (startup) still centers it.
+        """
         self.root.update_idletasks()
         h = self.root.winfo_reqheight()
         limit = max(600, self.root.winfo_screenheight() - 80)
         h = min(h, limit)
         if h > 400 and abs(h - self.root.winfo_height()) > 2:
+            sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+            if not getattr(self, "_placed", False):
+                # startup: pick a stable resting place once
+                x = max(0, (sw - self.W) // 2)
+                y = max(0, (sh - h) // 2 - 24)
+                self._placed = True
+            else:
+                # keep the corner the user dragged it to, clamped to the screen
+                x = min(max(0, self.root.winfo_x()), max(0, sw - self.W))
+                y = min(max(0, self.root.winfo_y()), max(0, sh - h))
             self.H = h
-            x = max(0, (self.root.winfo_screenwidth() - self.W) // 2)
-            y = max(0, (self.root.winfo_screenheight() - self.H) // 2 - 24)
             self.root.geometry("%dx%d+%d+%d" % (self.W, self.H, x, y))
 
     def _btn(self, kind):

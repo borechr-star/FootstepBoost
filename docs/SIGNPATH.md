@@ -57,7 +57,7 @@ Maintainer statement: I am the owner and maintainer of this repository.
    - 关联 GitHub 仓库与上面的 Trusted Build System
 5. 创建 Artifact Configuration：
    - 根元素选 **ZIP file**（upload-artifact 默认打包成 zip），内含 `FootstepBoost.exe`（PE file）
-   - 开启 File metadata restrictions 并设置：`ProductName = FootstepBoost`、`ProductVersion = 3.4.0`（与 `assets/version_info.txt` 保持一致；发新版时两边同步更新）
+   - 开启 File metadata restrictions 并设置：`ProductName = FootstepBoost`、`ProductVersion = 3.4.1.0`（与 `assets/version_info.txt` 保持一致；发新版时两边同步更新）
 6. 创建 Signing Policy：
    - slug 必须为 `release-signing`（与工作流一致）
    - 勾选人工批准（Approval）：每个签名请求需 Approver 在 SignPath 里点批准
