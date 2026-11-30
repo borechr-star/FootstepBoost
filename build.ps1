@@ -2,7 +2,8 @@
 # 用法：.\build.ps1 -Python "C:\Path\To\python.exe"   （需 64 位 Python 3.10+ 且 tkinter 可用）
 param(
     [string]$Python = "",
-    [string]$Venv = "$env:TEMP\footstepboost_build_venv"
+    [string]$Venv = "$env:TEMP\footstepboost_build_venv",
+    [switch]$Sign
 )
 
 $ErrorActionPreference = "Stop"
@@ -37,3 +38,8 @@ if (Test-Path dist\FootstepBoost.exe) { Remove-Item -Force dist\FootstepBoost.ex
 Write-Host ""
 Write-Host "构建完成: $root\dist\FootstepBoost.exe"
 Write-Host ("大小: {0:N1} MB" -f ((Get-Item dist\FootstepBoost.exe).Length / 1MB))
+
+if ($Sign) {
+    Write-Host ""
+    & (Join-Path $root "tools\sign.ps1") -Exe (Join-Path $root "dist\FootstepBoost.exe") -CreateCert
+}

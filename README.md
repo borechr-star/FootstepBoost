@@ -14,7 +14,16 @@
 
 - 单文件 `FootstepBoost.exe`，约 60 MB，免安装
 - 首次启动解包约 2–3 秒
-- 未签名，Windows SmartScreen 提示时选择「更多信息 → 仍要运行」
+- 已做 Authenticode 签名（自签名证书）；未导入证书的机器仍会提示「未知发布者」，选择「更多信息 → 仍要运行」即可
+
+### 关于签名
+
+发布附件使用项目自签名证书（`CN=FootstepBoost`）签名并带 RFC 3161 时间戳，公钥证书见 [`docs/code-signing.cer`](docs/code-signing.cer)。自签名证书不落入公共信任链，因此：
+
+- 想在本机把发布者显示为可信：双击 `code-signing.cer` → 安装证书 → 证书存储选「受信任的根证书颁发机构」
+- 只想校验文件未被篡改：比对发布页给出的 SHA256，或运行 `Get-AuthenticodeSignature .\FootstepBoost.exe` 检查签名者与时间戳
+
+重新打包时用 `.\build.ps1 -Sign` 会自动复用证书库中的证书签名。
 
 ![界面预览](docs/preview.png)
 
