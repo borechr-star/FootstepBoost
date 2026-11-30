@@ -1,4 +1,4 @@
-![PUBG脚步声增强](docs/banner.png)
+![PUBG脚步声增强](https://cdn.jsdelivr.net/gh/borechr-star/FootstepBoost@main/docs/banner.png)
 
 # PUBG脚步声增强（FootstepBoost）
 
@@ -26,7 +26,7 @@
 
 项目正在申请 [SignPath Foundation](https://signpath.org) 的开源项目免费代码签名（公共信任链证书）；获批后，发布附件将由 CI 自动构建并签名，详见下文「代码签名政策」。
 
-![界面预览](docs/preview.png)
+![界面预览](https://cdn.jsdelivr.net/gh/borechr-star/FootstepBoost@main/docs/preview.png)
 
 ## 界面
 
@@ -110,7 +110,7 @@ WASAPI 进程回环只抓取目标进程及其子进程的音频。由于回环�
 - 双击选中后，目标标签显示「手动指定」，并排列在下拉框首位
 - 程序记住程序名称，下次启动自动重新查找
 
-![选择进程对话框](docs/picker.png)
+![选择进程对话框](https://cdn.jsdelivr.net/gh/borechr-star/FootstepBoost@main/docs/picker.png)
 
 ### 参数
 
