@@ -1,0 +1,96 @@
+# Build FootstepBoost on GitHub-hosted Windows, submit the exe to SignPath for
+# Open Source code signing and attach the signed exe to the GitHub Release.
+#
+# One-time setup (after SignPath Foundation approval, see docs/SIGNPATH.md):
+#   1. Store the SignPath CI user API token as repo secret SIGNPATH_API_TOKEN
+#      (Settings -> Secrets and variables -> Actions -> New repository secret).
+#   2. Replace REPLACE_ORGANIZATION_ID and REPLACE_PROJECT_SLUG below.
+#   3. In SignPath, create project "footstepboost" with:
+#        - Artifact configuration: ZIP root -> FootstepBoost.exe (PE file),
+#          file metadata restrictions: ProductName = FootstepBoost,
+#          ProductVersion = <version> (keep in sync with assets/version_info.txt).
+#        - Signing policy "release-signing" with a manual approval step.
+#   4. Push a tag "v*" or run the workflow manually; approve the signing request
+#      in SignPath to complete the release.
+name: Build and Sign (SignPath)
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to build and attach the signed exe to (e.g. v3.4)"
+        required: true
+        default: "v3.4"
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  build-and-sign:
+    name: Build, sign and publish
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install --disable-pip-version-check -r requirements.txt pyinstaller
+
+      - name: Build single-file exe
+        shell: pwsh
+        run: |
+          python -m PyInstaller --noconfirm --onefile --windowed --name FootstepBoost `
+            --icon assets\icon.ico `
+            --version-file assets\version_info.txt `
+            --add-data "assets\icon.ico;assets" `
+            --collect-all sounddevice `
+            --exclude-module matplotlib --exclude-module pandas `
+            app.py
+
+      - name: Upload unsigned artifact
+        id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: footstepboost-unsigned
+          path: dist/FootstepBoost.exe
+          retention-days: 7
+
+      - name: Submit SignPath signing request
+        id: signpath
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: "REPLACE_ORGANIZATION_ID"
+          project-slug: "REPLACE_PROJECT_SLUG"
+          signing-policy-slug: "release-signing"
+          github-artifact-id: ${{ steps.upload.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: ./signed
+
+      - name: Compute SHA256 of signed exe
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Path signed -Recurse -Filter FootstepBoost.exe | Select-Object -First 1
+          $hash = (Get-FileHash -Algorithm SHA256 $exe.FullName).Hash.ToLower()
+          Write-Host "SHA256=$hash"
+          Set-Content -Path signed\FootstepBoost.exe.sha256 -Value "$hash  FootstepBoost.exe" -Encoding ascii
+
+      - name: Attach signed exe to release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
+          files: |
+            signed/FootstepBoost.exe
+            signed/FootstepBoost.exe.sha256
