@@ -168,31 +168,17 @@ def knob(d=18):
     return photo
 
 
-def card_panel(w, h, r, fill, border, under, shadow=10, ss=2):
-    """Card plate with a soft shadow underneath, pre-blended over `under`."""
-    w, h = max(1, int(round(w))), max(1, int(round(h)))
-    key = ("panel", w, h, r, fill, border, under, shadow, ss)
-    hit = _cache.get(key)
-    if hit is not None:
-        return hit
-    W, H = w * ss, (h + shadow) * ss
-    base = Image.new("RGBA", (W, H), _rgba(under))
-    sh = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    sd = ImageDraw.Draw(sh)
-    sd.rounded_rectangle((2 * ss, 4 * ss, (w - 2) * ss - 1, (h + 2) * ss - 1),
-                         radius=r * ss, fill=(0, 0, 0, 150))
-    sh = sh.filter(ImageFilter.GaussianBlur(5 * ss))
-    base = Image.alpha_composite(base, sh)
-    plate = Image.new("RGBA", (w * ss, h * ss), (0, 0, 0, 0))
-    pd = ImageDraw.Draw(plate)
-    pd.rounded_rectangle((0, 0, w * ss - 1, h * ss - 1), radius=r * ss,
-                         fill=_rgba(fill), outline=_rgba(border), width=ss)
-    # one-pixel sheen along the top edge
-    pd.line((r * ss, ss, (w - r) * ss, ss), fill=_rgba(lift(fill, 12)), width=ss)
-    base.paste(plate, (0, 0), plate)
-    photo = ImageTk.PhotoImage(base.convert("RGB").resize((w, h + shadow), Image.LANCZOS))
-    _cache[key] = photo
-    return photo
+def _rounded_points(x0, y0, x1, y1, r, steps=6):
+    """Point list for a rounded rectangle, dense enough to skip smoothing."""
+    r = max(0.0, min(r, (x1 - x0) / 2, (y1 - y0) / 2))
+    pts = []
+    corners = ((x1 - r, y0 + r, 270), (x1 - r, y1 - r, 0),
+               (x0 + r, y1 - r, 90), (x0 + r, y0 + r, 180))
+    for cx, cy, start in corners:
+        for i in range(steps + 1):
+            a = math.radians(start + 90.0 * i / steps)
+            pts.extend((cx + r * math.cos(a), cy + r * math.sin(a)))
+    return pts
 
 
 def aura(w, h, color, under, alpha=52):
@@ -227,7 +213,8 @@ class Card(tk.Canvas):
                          highlightthickness=0, bd=0)
         self._fill, self._pad, self._r, self._bgc = fill, pad, r, bg
         self._body_h = 10
-        self._img = self.create_image(0, 0, anchor="nw")
+        self._shadow = self.create_polygon(0, 0, 0, 0, fill="#030409", outline="")
+        self._plate = self.create_polygon(0, 0, 0, 0, fill=fill, outline=P["line"], width=1)
         self._bar = self.create_rectangle(pad, 9, pad + 3, 22, fill=P["accent"], width=0)
         self._cap = self.create_text(pad + 11, 7, anchor="nw", text=title,
                                      fill=P["caption"], font=(FONT, 9, "bold"))
@@ -240,12 +227,13 @@ class Card(tk.Canvas):
         self.body.bind("<Configure>", self._on_body)
         self.bind("<Configure>", self._on_resize)
 
-    def _paint(self):
+    def _redraw(self):
+        """Native rounded plate; cheap enough to follow every resize event."""
         w = max(60, self.winfo_width())
         h = max(60, self.winfo_height())
-        self.itemconfigure(self._img, image=card_panel(w, h - self.SHADOW, self._r,
-                                                      self._fill, P["line"], self._bgc,
-                                                      self.SHADOW))
+        ph = h - self.SHADOW
+        self.coords(self._shadow, *_rounded_points(2, 4, w - 3, ph + 2, self._r))
+        self.coords(self._plate, *_rounded_points(0, 0, w - 1, ph - 1, self._r))
         self.coords(self._bar, self._pad, 9, self._pad + 3, 22)
         self.coords(self._cap, self._pad + 11, 7)
         self.coords(self._note, w - self._pad, 13)
@@ -253,13 +241,13 @@ class Card(tk.Canvas):
         self.itemconfigure(self._win, width=w - 2 * self._pad)
 
     def _on_resize(self, e):
-        self._paint()
+        self._redraw()
 
     def _on_body(self, e):
         need = self.BODY_Y + e.height + 9 + self.SHADOW
         if abs(need - int(self.cget("height"))) > 0:
             self.configure(height=need)
-        self._paint()
+        self._redraw()
 
 
 # --------------------------------------------------------------------- hero
@@ -482,8 +470,24 @@ class Segmented(tk.Canvas):
         self.bind("<Button-1>", self._click)
         self.bind("<Motion>", self._motion)
         self.bind("<Leave>", self._leave)
-        self.bind("<Configure>", lambda e: self._redraw())
+        self._redraw_job = None
+        self.bind("<Configure>", self._queue_redraw)
         self._redraw()
+
+    def _queue_redraw(self, e=None):
+        if self._redraw_job is not None:
+            try:
+                self.after_cancel(self._redraw_job)
+            except Exception:
+                pass
+        self._redraw_job = self.after(40, self._redraw_now)
+
+    def _redraw_now(self):
+        self._redraw_job = None
+        try:
+            self._redraw()
+        except tk.TclError:
+            pass
 
     def _w_of(self, label):
         return measure(label, (FONT, self._fs)) + self._padx * 2
@@ -576,7 +580,23 @@ class ControlRow(tk.Canvas):
         self.bind("<MouseWheel>", self._wheel)
         self.bind("<Enter>", self._enter)
         self.bind("<Leave>", self._leave)
-        self.bind("<Configure>", lambda e: self._redraw())
+        self._redraw_job = None
+        self.bind("<Configure>", self._queue_redraw)
+
+    def _queue_redraw(self, e=None):
+        if self._redraw_job is not None:
+            try:
+                self.after_cancel(self._redraw_job)
+            except Exception:
+                pass
+        self._redraw_job = self.after(40, self._redraw_now)
+
+    def _redraw_now(self):
+        self._redraw_job = None
+        try:
+            self._redraw()
+        except tk.TclError:
+            pass
 
     # geometry -------------------------------------------------------
     def _track(self):
@@ -747,7 +767,23 @@ class Meter(tk.Canvas):
         self.peak = 0.0
         self._db = None
         self._clip = False
-        self.bind("<Configure>", lambda e: self._draw())
+        self._draw_job = None
+        self.bind("<Configure>", self._queue_draw)
+
+    def _queue_draw(self, e=None):
+        if self._draw_job is not None:
+            try:
+                self.after_cancel(self._draw_job)
+            except Exception:
+                pass
+        self._draw_job = self.after(40, self._draw_now)
+
+    def _draw_now(self):
+        self._draw_job = None
+        try:
+            self._draw()
+        except tk.TclError:
+            pass
 
     def tick(self, rms):
         db = 20 * math.log10(max(rms, 1e-6))
@@ -802,7 +838,23 @@ class StatStrip(tk.Canvas):
         self._bg = bg
         self._vals = ("-- 毫秒", "--", "-- 毫秒")
         self._under = 0
-        self.bind("<Configure>", lambda e: self._draw())
+        self._draw_job = None
+        self.bind("<Configure>", self._queue_draw)
+
+    def _queue_draw(self, e=None):
+        if self._draw_job is not None:
+            try:
+                self.after_cancel(self._draw_job)
+            except Exception:
+                pass
+        self._draw_job = self.after(40, self._draw_now)
+
+    def _draw_now(self):
+        self._draw_job = None
+        try:
+            self._draw()
+        except tk.TclError:
+            pass
 
     def set_values(self, latency, cpu, buffer_ms, under=0):
         self._vals = ("%.0f 毫秒" % latency, "%.1f %%" % (cpu * 100), "%.0f 毫秒" % buffer_ms)

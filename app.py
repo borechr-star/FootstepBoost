@@ -21,7 +21,7 @@ from ui_theme import (P, FONT, FONT_NUM, FONT_TITLE, Card, ChipButton, ControlRo
                       init_ttk, reset as ui_reset)
 
 APP_NAME = "FootstepBoost"
-VERSION = "3.5.1"
+VERSION = "3.5.2"
 VERSION_TAG = "v" + VERSION
 CONFIG_DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "FootstepBoost")
 CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
@@ -447,21 +447,59 @@ class App:
 
     # ----------------------------------------------------------- scrolling
     def _on_canvas_configure(self, e):
+        """Reflow the card column only when the drag pauses.
+
+        Resizing every child on each pixel of a drag costs ~40 ms per event on
+        Tk; the canvas keeps the previous width meanwhile and catches up once.
+        """
+        w = max(320, e.width)
+        if getattr(self, "_body_w", None) is None:
+            self._apply_body_width(w)
+            return
+        self._pending_body_w = w
+        job = getattr(self, "_width_job", None)
+        if job is not None:
+            try:
+                self.root.after_cancel(job)
+            except Exception:
+                pass
+        self._width_job = self.root.after(110, self._apply_pending_width)
+        self._sync_scroll_soon()
+
+    def _apply_pending_width(self):
+        self._width_job = None
+        w = getattr(self, "_pending_body_w", None)
+        if w is not None:
+            self._apply_body_width(w)
+
+    def _apply_body_width(self, w):
+        self._body_w = w
         try:
-            self.body_canvas.itemconfigure(self._body_win, width=max(320, e.width))
+            self.body_canvas.itemconfigure(self._body_win, width=w)
         except Exception:
             pass
         try:
-            self.hint.configure(wraplength=max(220, e.width - 34))
+            self.hint.configure(wraplength=max(220, w - 34))
         except Exception:
             pass
-        self._sync_scroll()
+        self._sync_scroll_soon()
 
     def _on_body_configure(self, e=None):
-        self._sync_scroll()
+        self._sync_scroll_soon()
+
+    def _sync_scroll_soon(self):
+        """Coalesce scrollbar math while the window is being dragged."""
+        job = getattr(self, "_sync_job", None)
+        if job is not None:
+            try:
+                self.root.after_cancel(job)
+            except Exception:
+                pass
+        self._sync_job = self.root.after(40, self._sync_scroll)
 
     def _sync_scroll(self):
         """Show the scrollbar only when the cards are taller than the view."""
+        self._sync_job = None
         try:
             bbox = self.body_canvas.bbox(self._body_win)
             if not bbox:
