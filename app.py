@@ -8,6 +8,7 @@ import json
 import math
 import os
 import queue
+import re
 import sys
 import threading
 import time
@@ -21,7 +22,7 @@ from ui_theme import (P, FONT, FONT_NUM, FONT_TITLE, Card, ChipButton, ControlRo
                       init_ttk, reset as ui_reset)
 
 APP_NAME = "FootstepBoost"
-VERSION = "3.5.2"
+VERSION = "3.5.3"
 VERSION_TAG = "v" + VERSION
 CONFIG_DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "FootstepBoost")
 CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
@@ -386,6 +387,11 @@ class App:
         self._tray = None
         self._hidden = False
         self._state_text = "未运行"
+        self._resizing = False
+        self.root._resizing = False
+        self._resize_job = None
+        self._win_size = None
+        self.root.bind("<Configure>", self._on_root_configure)
         self._build()
         self._btn("idle")
         self._apply_mode_ui(self.cfg.get("mode", "process"))
@@ -446,31 +452,46 @@ class App:
             pass
 
     # ----------------------------------------------------------- scrolling
-    def _on_canvas_configure(self, e):
-        """Reflow the card column only when the drag pauses.
+    def _on_root_configure(self, e):
+        """Mark the start of a size drag before the children reflow.
 
-        Resizing every child on each pixel of a drag costs ~40 ms per event on
-        Tk; the canvas keeps the previous width meanwhile and catches up once.
+        The toplevel <Configure> arrives ahead of the child geometry events,
+        so the cards already know not to fit their height on every pass.
         """
-        w = max(320, e.width)
-        if getattr(self, "_body_w", None) is None:
-            self._apply_body_width(w)
+        if e.widget is not self.root:
             return
-        self._pending_body_w = w
-        job = getattr(self, "_width_job", None)
-        if job is not None:
+        size = (e.width, e.height)
+        if size == self._win_size:
+            return
+        self._win_size = size
+        self._resizing = True
+        self.root._resizing = True
+        if self._resize_job is not None:
             try:
-                self.root.after_cancel(job)
+                self.root.after_cancel(self._resize_job)
             except Exception:
                 pass
-        self._width_job = self.root.after(110, self._apply_pending_width)
-        self._sync_scroll_soon()
+        self._resize_job = self.root.after(160, self._end_resizing)
 
-    def _apply_pending_width(self):
-        self._width_job = None
-        w = getattr(self, "_pending_body_w", None)
-        if w is not None:
-            self._apply_body_width(w)
+    def _on_canvas_configure(self, e):
+        """Keep the card column in step with the window while it is dragged."""
+        w = max(320, e.width)
+        self._resizing = True
+        self.root._resizing = True
+        if self._resize_job is not None:
+            try:
+                self.root.after_cancel(self._resize_job)
+            except Exception:
+                pass
+        self._resize_job = self.root.after(160, self._end_resizing)
+        if getattr(self, "_body_w", None) == w:
+            return
+        self._apply_body_width(w)
+
+    def _end_resizing(self):
+        self._resize_job = None
+        self._resizing = False
+        self.root._resizing = False
 
     def _apply_body_width(self, w):
         self._body_w = w
@@ -768,6 +789,80 @@ class App:
         self.stats = StatStrip(met, bg=C["card"])
         self.stats.pack(fill="x", pady=(5, 0))
         tk.Frame(body, bg=C["bg"], height=8).pack(fill="x")
+
+        self._make_grips()
+
+    # ------------------------------------------------------------- resizing
+    GRIP = 5
+    GRIP_CORNER = 10
+
+    def _make_grips(self):
+        """Invisible handles along the window edges.
+
+        The native sizing border is only a couple of pixels wide; these give
+        the whole outer 5 px (10 px at the corners) a grab area and the proper
+        resize cursor.
+        """
+        g, c = self.GRIP, self.GRIP_CORNER
+        specs = (
+            ("n", {"x": c, "y": 0, "relwidth": 1, "width": -2 * c, "height": g}, "size_ns"),
+            ("s", {"x": c, "rely": 1, "y": -g, "relwidth": 1, "width": -2 * c,
+                   "height": g}, "size_ns"),
+            ("w", {"x": 0, "y": c, "relheight": 1, "height": -2 * c, "width": g}, "size_we"),
+            ("e", {"relx": 1, "x": -g, "y": c, "relheight": 1, "height": -2 * c,
+                   "width": g}, "size_we"),
+            ("nw", {"x": 0, "y": 0, "width": c, "height": c}, "size_nw_se"),
+            ("ne", {"relx": 1, "x": -c, "y": 0, "width": c, "height": c}, "size_ne_sw"),
+            ("sw", {"x": 0, "rely": 1, "y": -c, "width": c, "height": c}, "size_nw_se"),
+            ("se", {"relx": 1, "x": -c, "rely": 1, "y": -c, "width": c, "height": c},
+             "size_ne_sw"),
+        )
+        self._grips = []
+        self._rz = None
+        for name, opts, cursor in specs:
+            f = tk.Frame(self.root, bg=C["bg"], bd=0, highlightthickness=0,
+                         cursor=cursor, takefocus=0)
+            f.place(**opts)
+            f.bind("<Button-1>", lambda e, d=name: self._grip_press(e, d))
+            f.bind("<B1-Motion>", self._grip_drag)
+            f.bind("<ButtonRelease-1>", self._grip_end)
+            f.lift()
+            self._grips.append(f)
+
+    def _grip_press(self, e, edge):
+        try:
+            m = re.match(r"(\d+)x(\d+)([+-]\d+)([+-]\d+)", self.root.wm_geometry())
+            w0, h0 = int(m.group(1)), int(m.group(2))
+            x0, y0 = int(m.group(3)), int(m.group(4))
+        except Exception:
+            w0, h0 = self.root.winfo_width(), self.root.winfo_height()
+            x0, y0 = self.root.winfo_x(), self.root.winfo_y()
+        self._rz = (edge, e.x_root, e.y_root, w0, h0, x0, y0)
+        return "break"
+
+    def _grip_drag(self, e):
+        if not self._rz:
+            return "break"
+        edge, px, py, w0, h0, x0, y0 = self._rz
+        dx, dy = e.x_root - px, e.y_root - py
+        minw, minh = 480, 560
+        w, h, x, y = w0, h0, x0, y0
+        if "e" in edge:
+            w = max(minw, w0 + dx)
+        if "w" in edge:
+            w = max(minw, w0 - dx)
+            x = x0 + (w0 - w)
+        if "s" in edge:
+            h = max(minh, h0 + dy)
+        if "n" in edge:
+            h = max(minh, h0 - dy)
+            y = y0 + (h0 - h)
+        self.root.geometry("%dx%d+%d+%d" % (w, h, x, y))
+        return "break"
+
+    def _grip_end(self, e):
+        self._rz = None
+        return "break"
 
     def _group(self, parent, title):
         """Left caption with a hairline filling the rest of the row."""

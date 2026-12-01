@@ -226,6 +226,8 @@ class Card(tk.Canvas):
                                        width=width - 2 * pad)
         self.body.bind("<Configure>", self._on_body)
         self.bind("<Configure>", self._on_resize)
+        self._paint_job = None
+        self._refit_job = None
 
     def _redraw(self):
         """Native rounded plate; cheap enough to follow every resize event."""
@@ -241,13 +243,50 @@ class Card(tk.Canvas):
         self.itemconfigure(self._win, width=w - 2 * self._pad)
 
     def _on_resize(self, e):
-        self._redraw()
+        self._schedule()
 
     def _on_body(self, e):
-        need = self.BODY_Y + e.height + 9 + self.SHADOW
+        self._body_h = max(1, e.height)
+        # a width change fires this many times in a row; fitting the height
+        # on every pass is what costs the most, so always let the burst settle
+        self._schedule()
+        self._refit_later()
+
+    def _apply_fit(self):
+        need = self.BODY_Y + self._body_h + 9 + self.SHADOW
         if abs(need - int(self.cget("height"))) > 0:
             self.configure(height=need)
-        self._redraw()
+        self._schedule()
+
+    def _refit_later(self):
+        # arm once per burst: re-arming on every body <Configure> costs more
+        # than the fit itself
+        if self._refit_job is None:
+            self._refit_job = self.after(220, self._refit_now)
+
+    def _refit_now(self):
+        self._refit_job = None
+        try:
+            if getattr(self.winfo_toplevel(), "_resizing", False):
+                self._refit_job = self.after(200, self._refit_now)
+                return
+            self._apply_fit()
+        except tk.TclError:
+            pass
+
+    def _schedule(self):
+        # one refresh per idle cycle: a width change re-enters <Configure>
+        # several times, and repainting on every pass is what made dragging
+        # feel heavy
+        if self._paint_job is None:
+            self._paint_job = self.after_idle(self._refresh)
+
+    def _refresh(self):
+        self._paint_job = None
+        try:
+            self._redraw()
+        except tk.TclError:
+            pass
 
 
 # --------------------------------------------------------------------- hero
