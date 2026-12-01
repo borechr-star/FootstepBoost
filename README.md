@@ -8,7 +8,7 @@
 
 ## 下载
 
-[**最新版 → Releases**](../../releases/latest) · 单文件 `FootstepBoost.exe`，约 60 MB，免安装，首次启动解包 2–3 秒。
+[**最新版 → Releases**](https://github.com/borechr-star/footstepboost/releases/latest) · 单文件 `FootstepBoost.exe`，约 60 MB，免安装，首次启动解包 2–3 秒。
 
 发布附件使用项目自签名证书并带 RFC 3161 时间戳，公钥见 [`docs/code-signing.cer`](docs/code-signing.cer)。想让系统显示为可信发布者：双击证书 → 安装到「受信任的根证书颁发机构」；只想校验是否被篡改：比对发布页 SHA256。
 
