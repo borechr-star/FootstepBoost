@@ -21,7 +21,7 @@ from ui_theme import (P, FONT, FONT_NUM, FONT_TITLE, Card, ChipButton, ControlRo
                       init_ttk, reset as ui_reset)
 
 APP_NAME = "FootstepBoost"
-VERSION = "3.5.0"
+VERSION = "3.5.1"
 VERSION_TAG = "v" + VERSION
 CONFIG_DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "FootstepBoost")
 CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
@@ -363,7 +363,7 @@ class Tray:
 
 class App:
     def __init__(self):
-        self.W, self.H, self.PAD = 520, 880, 16
+        self.W, self.H, self.PAD = 560, 720, 16
         self.cfg = load_config()
         self._manual = None
         self.engine = Engine()
@@ -373,7 +373,8 @@ class App:
         self.root.title("PUBG脚步声增强 " + VERSION_TAG)
         self.root.configure(bg=C["bg"])
         self.root.geometry("%dx%d" % (self.W, self.H))
-        self.root.resizable(False, False)
+        self.root.minsize(480, 560)
+        self.root.resizable(True, True)
         try:
             self.root.iconbitmap(res_path("assets", "icon.ico"))
         except Exception:
@@ -388,7 +389,7 @@ class App:
         self._build()
         self._btn("idle")
         self._apply_mode_ui(self.cfg.get("mode", "process"))
-        self.root.after(160, self._fit_height)
+        self.root.after(80, self._place_initial)
         self._dark_titlebar()
         self._restore_leftovers()
         self._restore_pick()
@@ -396,6 +397,7 @@ class App:
         self.refresh_devices()
         self._tick()
         self._hotkey_thread()
+        self.root.bind_all("<MouseWheel>", self._on_wheel, add="+")
         if self.cfg.get("tray", True):
             self.root.after(400, lambda: self._start_tray(silent=True))
 
@@ -426,30 +428,80 @@ class App:
         except Exception:
             pass
 
-    def _fit_height(self):
-        """One-shot: shrink/grow to exactly what the laid-out cards need.
+    def _place_initial(self):
+        """Center the window once at startup.
 
-        Only the height is adjusted: the window keeps the top-left corner the
-        user put it at, so switching source mode no longer yanks it back to the
-        middle of the screen. The first fit (startup) still centers it.
+        From then on the user owns the geometry: the layout adapts to the size
+        the window is dragged to instead of resizing itself around the content.
         """
-        self.root.update_idletasks()
-        h = self.root.winfo_reqheight()
-        limit = max(600, self.root.winfo_screenheight() - 80)
-        h = min(h, limit)
-        if h > 400 and abs(h - self.root.winfo_height()) > 2:
+        try:
+            self.root.update_idletasks()
             sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
-            if not getattr(self, "_placed", False):
-                # startup: pick a stable resting place once
-                x = max(0, (sw - self.W) // 2)
-                y = max(0, (sh - h) // 2 - 24)
-                self._placed = True
-            else:
-                # keep the corner the user dragged it to, clamped to the screen
-                x = min(max(0, self.root.winfo_x()), max(0, sw - self.W))
-                y = min(max(0, self.root.winfo_y()), max(0, sh - h))
-            self.H = h
-            self.root.geometry("%dx%d+%d+%d" % (self.W, self.H, x, y))
+            w = min(self.W, max(420, sw - 40))
+            h = min(self.H, max(480, sh - 80))
+            x = max(0, (sw - w) // 2)
+            y = max(0, (sh - h) // 2 - 24)
+            self.root.geometry("%dx%d+%d+%d" % (w, h, x, y))
+        except Exception:
+            pass
+
+    # ----------------------------------------------------------- scrolling
+    def _on_canvas_configure(self, e):
+        try:
+            self.body_canvas.itemconfigure(self._body_win, width=max(320, e.width))
+        except Exception:
+            pass
+        try:
+            self.hint.configure(wraplength=max(220, e.width - 34))
+        except Exception:
+            pass
+        self._sync_scroll()
+
+    def _on_body_configure(self, e=None):
+        self._sync_scroll()
+
+    def _sync_scroll(self):
+        """Show the scrollbar only when the cards are taller than the view."""
+        try:
+            bbox = self.body_canvas.bbox(self._body_win)
+            if not bbox:
+                return
+            self.body_canvas.configure(scrollregion=bbox)
+            need = (bbox[3] - bbox[1]) > self.body_canvas.winfo_height() + 2
+            if need != getattr(self, "_scroll_on", False):
+                self._scroll_on = need
+                if need:
+                    self.body_scroll.grid()
+                else:
+                    self.body_scroll.grid_remove()
+                    self.body_canvas.yview_moveto(0.0)
+        except Exception:
+            pass
+
+    def _in_body(self, w):
+        while w is not None:
+            if w is self.body:
+                return True
+            w = getattr(w, "master", None)
+        return False
+
+    def _on_wheel(self, e):
+        if not getattr(self, "_scroll_on", False):
+            return
+        try:
+            x, y = e.x_root, e.y_root
+            x0, y0 = self.body_canvas.winfo_rootx(), self.body_canvas.winfo_rooty()
+            x1 = x0 + self.body_canvas.winfo_width()
+            y1 = y0 + self.body_canvas.winfo_height()
+            if not (x0 <= x <= x1 and y0 <= y <= y1):
+                return
+            w = self.root.winfo_containing(x, y)
+        except Exception:
+            return
+        # a dialog or the footer sitting on top of the canvas keeps the wheel
+        if w is not None and w is not self.body_scroll and not self._in_body(w):
+            return
+        self.body_canvas.yview_scroll(-1 if e.delta > 0 else 1, "units")
 
     def _btn(self, kind):
         states = {
@@ -490,22 +542,18 @@ class App:
     def _flush_save(self, seq=None):
         self._save_job = None
         save_config(self.cfg)
-        if seq is not None and seq != self._save_seq:
-            return
-        self.save_state.configure(text="已保存", fg=C["ok"])
-        self.root.after(1500, lambda: self.save_state.configure(
-            text="设置自动保存", fg="#4E5162"))
 
     def _apply_mode_ui(self, mode):
         """Test mode has no target to pick; device mode picks an endpoint,
         not a process. Hide what cannot be used instead of greying it out."""
         if mode == "test":
-            self.t_label.configure(text="音源")
-            self.proc_box.pack_forget()
-            self.src_note.pack(side="left", fill="x", expand=True, padx=(2, 0))
+            self.t_row.pack_forget()
             self.t_act.pack_forget()
         else:
-            self.src_note.pack_forget()
+            if not self.t_act.winfo_manager():
+                self.t_act.pack(fill="x", pady=(5, 0), before=self.out_row)
+            if not self.t_row.winfo_manager():
+                self.t_row.pack(fill="x", before=self.t_act)
             if not self.proc_box.winfo_manager():
                 self.proc_box.pack(side="left", fill="x", expand=True, padx=(2, 0))
             if mode == "device":
@@ -518,8 +566,6 @@ class App:
                 if not self.pick_btn.winfo_manager():
                     self.pick_btn.pack(side="left", before=self.refresh_btn)
                 self.refresh_btn.configure(text="刷新列表")
-            if not self.t_act.winfo_manager():
-                self.t_act.pack(fill="x", pady=(5, 0), before=self.out_row)
 
     def _on_refresh(self):
         if self.seg.value == "device":
@@ -543,7 +589,7 @@ class App:
 
     def _build(self):
         # header ---------------------------------------------------------
-        self.hero = Hero(self.root, width=self.W - 2 * self.PAD, bg=C["bg"], version=VERSION_TAG)
+        self.hero = Hero(self.root, width=self.W - 2 * self.PAD, bg=C["bg"])
         self.hero.pack(fill="x", padx=self.PAD, pady=(2, 5))
         self._set_state("未运行", C["dim"], C["faint"])
 
@@ -562,24 +608,37 @@ class App:
         self.bypass_btn.pack(side="left")
         self.bypass_btn.bind_click(self.toggle_bypass)
         self.bypass_btn.set_enabled(False)
-        self.save_state = tk.Label(sub, text="设置自动保存", bg=C["bg"], fg="#4E5162",
-                                   font=(FONT, 8))
-        self.save_state.pack(side="right")
         res = tk.Frame(foot, bg=C["bg"])
         res.pack(fill="x", pady=(5, 0))
-        self.tray_switch = self._tiny_switch(res, "关闭驻留托盘",
+        self.tray_switch = self._tiny_switch(res, "托盘常驻",
                                             bool(self.cfg.get("tray", True)), self._on_tray)
         self.auto_switch = self._tiny_switch(res, "开机自启",
                                             autostart_enabled(), self._on_autostart)
-        self.hotkey_lbl = tk.Label(foot, text="全局热键  Ctrl+Alt + B 旁通", bg=C["bg"],
-                                   fg="#4A4D5E", font=(FONT, 8), anchor="w")
-        self.hotkey_lbl.pack(fill="x", pady=(3, 0))
+        # only surfaces when a global hotkey could not be registered
+        self.hotkey_lbl = tk.Label(foot, text="全局热键被其他程序占用", bg=C["bg"],
+                                   fg="#B8827E", font=(FONT, 8), anchor="w")
 
-        body = tk.Frame(self.root, bg=C["bg"])
-        body.pack(fill="both", expand=True, padx=self.PAD)
+        wrap = tk.Frame(self.root, bg=C["bg"])
+        wrap.pack(fill="both", expand=True, padx=self.PAD)
+        wrap.grid_rowconfigure(0, weight=1)
+        wrap.grid_columnconfigure(0, weight=1)
+        self.body_canvas = tk.Canvas(wrap, bg=C["bg"], highlightthickness=0, bd=0)
+        self.body_scroll = ttk.Scrollbar(wrap, orient="vertical",
+                                         style="Dark.Vertical.TScrollbar",
+                                         command=self.body_canvas.yview)
+        self.body_canvas.configure(yscrollcommand=self.body_scroll.set)
+        self.body_canvas.grid(row=0, column=0, sticky="nsew")
+        self.body_scroll.grid(row=0, column=1, sticky="ns")
+        self.body_scroll.grid_remove()
+        self._scroll_on = False
+        body = tk.Frame(self.body_canvas, bg=C["bg"])
+        self.body = body
+        self._body_win = self.body_canvas.create_window(0, 0, window=body, anchor="nw")
+        body.bind("<Configure>", self._on_body_configure)
+        self.body_canvas.bind("<Configure>", self._on_canvas_configure)
 
         # source ---------------------------------------------------------
-        src = self._card(body, "音频源", note="系统音频")
+        src = self._card(body, "音频源")
         self.seg = Segmented(src, [("process", "仅游戏进程"), ("device", "虚拟声卡"), ("test", "试听示例")],
                              self.cfg.get("mode", "process"), self._on_mode, bg=C["card"])
         self.seg.pack(anchor="w", pady=(0, 6))
@@ -593,8 +652,6 @@ class App:
         self.t_label.pack(side="left")
         self.proc_box = SelectField(self.t_row, bg=C["card"])
         self.proc_box.pack(side="left", fill="x", expand=True, padx=(2, 0))
-        self.src_note = tk.Label(self.t_row, text="内置合成素材（脚步 + 枪声），不需要选进程",
-                                 bg=C["card"], fg=C["dim"], font=(FONT, 9), anchor="w")
 
         self.t_act = tk.Frame(src, bg=C["card"])
         self.t_act.pack(fill="x", pady=(5, 0))
@@ -630,17 +687,12 @@ class App:
 
         self.hint = tk.Label(src, text="", bg=C["card"], fg=C["faint"], font=(FONT, 8), height=1,
                              anchor="w", justify="left", wraplength=self.W - 2 * self.PAD - 30)
-        self.hint.pack(fill="x", pady=(6, 0))
 
         # tuning: presets, then three labelled parameter groups -------------
-        par = self._card(body, "调音", note="4 组预设")
+        par = self._card(body, "调音")
         self.preset_seg = Segmented(par, PRESETS, self.cfg["params"].get("preset", "arena"),
                                     self._on_preset, bg=C["card"], padx=10, font_size=8, gap=6)
         self.preset_seg.pack(anchor="w", pady=(0, 4))
-        self.preset_desc = tk.Label(par, text="", bg=C["card"], fg="#8B8E9D",
-                                    font=(FONT, 8), anchor="w")
-        self.preset_desc.pack(fill="x", pady=(0, 2))
-        self._refresh_preset_note()
 
         self.sliders = {}
         groups = [
@@ -670,13 +722,14 @@ class App:
                 self._style_limiter(par)
 
         # meters ---------------------------------------------------------
-        met = self._card(body, "电平 / 状态", note="48 千赫")
+        met = self._card(body, "电平 / 状态")
         self.m_in = Meter(met, "输入", "#5C6496", bg=C["card"])
         self.m_in.pack(fill="x")
         self.m_out = Meter(met, "输出", "#8B98F0", bg=C["card"])
         self.m_out.pack(fill="x", pady=(2, 0))
         self.stats = StatStrip(met, bg=C["card"])
         self.stats.pack(fill="x", pady=(5, 0))
+        tk.Frame(body, bg=C["bg"], height=8).pack(fill="x")
 
     def _group(self, parent, title):
         """Left caption with a hairline filling the rest of the row."""
@@ -689,8 +742,6 @@ class App:
         r = tk.Frame(par, bg=C["card"])
         r.pack(fill="x", pady=(3, 0))
         tk.Label(r, text="限幅器", bg=C["card"], fg=C["dim"], font=(FONT, 9)).pack(side="left")
-        tk.Label(r, text="峰值保护 · 防削顶", bg=C["card"], fg=C["faint"],
-                 font=(FONT, 8)).pack(side="left", padx=(8, 0))
         self.lim_var = Switch(r, value=self.cfg["params"].get("limiter", True),
                               command=self._on_limiter, bg=C["card"])
         self.lim_var.pack(side="right")
@@ -711,7 +762,7 @@ class App:
         self._btn("idle")
         self._update_hint()
         self._autosave()
-        self.root.after(60, self._fit_height)
+        self.root.after(60, self._sync_scroll)
 
     def _on_preset(self, key):
         self.cfg["params"]["preset"] = key
@@ -726,7 +777,6 @@ class App:
                     self.cfg["params"][k] = v
                     self._show_val(k, v)
                 self._push_params()
-        self._refresh_preset_note()
         self._autosave()
 
     def _on_param(self, key, value):
@@ -735,15 +785,9 @@ class App:
             # touching a slider means this is no longer the named preset
             self.cfg["params"]["preset"] = "custom"
             self.preset_seg.select("custom", notify=False)
-            self._refresh_preset_note()
         self._show_val(key, value)
         self._push_params()
         self._autosave()
-
-    def _refresh_preset_note(self):
-        key = self.cfg["params"].get("preset", "arena")
-        label = dict(PRESETS).get(key, "自定义")
-        self.preset_desc.configure(text="%s · %s" % (label, PRESET_NOTES.get(key, "")))
 
     def _show_val(self, key, v):
         self.sliders[key][0].set_value(v)
@@ -781,13 +825,13 @@ class App:
         if mode == "process":
             pid = self._selected_pid()
             if not pid:
-                self.hint.configure(text="先选一个目标进程 — 在列表里挑一个，或手动选择。", fg=C["warn"])
+                self._set_hint("先选目标进程")
                 self.open_picker()
                 return
         elif mode == "device":
             device_id = self._selected_device_id()
             if not device_id:
-                self.hint.configure(text="先选一个要抓取的音频端点（如 CABLE Output）。", fg=C["warn"])
+                self._set_hint("先选音频端点")
                 return
         i = self.out_box.current()
         out_dev = self._out_devices[i][0] if 0 <= i < len(getattr(self, "_out_devices", [])) else None
@@ -857,24 +901,17 @@ class App:
         self.stats.reset()
         self._update_hint()
 
+    def _set_hint(self, text="", warn=True):
+        """One short line, only when there is something to act on."""
+        if not text:
+            self.hint.pack_forget()
+            return
+        if not self.hint.winfo_manager():
+            self.hint.pack(fill="x", pady=(6, 0))
+        self.hint.configure(text=text, fg=C["warn"] if warn else C["faint"])
+
     def _update_hint(self):
-        self.hint.configure(fg=C["faint"])
-        mode = self.seg.value
-        if mode == "process":
-            n = len(getattr(self, "_procs", []) or [])
-            if self.engine.running:
-                txt = "运行中锁定音源；游戏重启会自动重挂，要换目标或模式先点「停止增强」。"
-            elif not n:
-                txt = "① 启动 PUBG　② 点「刷新列表」　③ 点「开始增强」；列表为空时用「选择进程」。"
-            else:
-                txt = "找到 %d 个在出声的进程；只抓选中的那个，原声压到 3%% 再由本程序补回。" % n
-        elif mode == "device":
-            txt = "游戏输出设为 CABLE Input，这里选 CABLE Output；此模式不压低原声。"
-        else:
-            txt = ("正在播放内置素材；点「停止试听」结束，期间可用旁通对比。"
-                   if self.engine.running else
-                   "内置合成脚步与枪声，会从所选输出设备播放；运行中可用旁通对比。")
-        self.hint.configure(text=txt)
+        self._set_hint("")
 
     # ---------------------------------------------------------------- lists
     def refresh_processes(self, select_pid=None):
@@ -978,14 +1015,14 @@ class App:
         self.cfg["latency"] = "low" if self.lat_switch.get() else "balanced"
         self._refresh_latency_note()
         if self.engine.running:
-            self.hint.configure(text="延迟档已记录，停止后重新开始才会生效。", fg=C["warn"])
+            self._set_hint("重启增强后生效")
         self._autosave()
 
     def _refresh_latency_note(self):
         low = self.cfg.get("latency") == "low"
         self.lat_note.configure(
-            text=("低延迟 · 前瞻 10.7 + 缓冲 18 毫秒，比标准档少 22 毫秒" if low
-                  else "标准 · 前瞻 21.3 + 缓冲 30 毫秒，枪声保护更足"),
+            text=("低延迟 · 前瞻 10.7 · 缓冲 18 毫秒" if low
+                  else "标准 · 前瞻 21.3 · 缓冲 30 毫秒"),
             fg=(C["accent_soft"] if low else C["dim"]))
 
     # ------------------------------------------------------------- resident
@@ -1222,16 +1259,12 @@ class App:
             self._on_param("footstep_db", val)
 
     def _hotkey_legend(self, live):
-        names = {0x42: "B 旁通", 0x31: "1 竞技", 0x32: "2 近战",
-                 0x33: "3 远距", 0x26: "↑ 强度+", 0x28: "↓ 强度−", 0x20: "空格 启停"}
-        got = []
-        for hid, vk, _action in self.HOTKEYS:
-            if hid in live:
-                got.append(names.get(vk, ""))
-        text = ("全局热键  Ctrl+Alt + " + " · ".join(g for g in got if g)) if got else \
-               "全局热键不可用（已被其他程序占用）"
+        # no permanent hotkey cheat-sheet; only speak up when nothing registered
         try:
-            self.hotkey_lbl.configure(text=text)
+            if live:
+                self.hotkey_lbl.pack_forget()
+            elif not self.hotkey_lbl.winfo_manager():
+                self.hotkey_lbl.pack(fill="x", pady=(3, 0))
         except Exception:
             pass
 

@@ -266,35 +266,41 @@ class Card(tk.Canvas):
 class Hero(tk.Canvas):
     """Brand block, version chip, tagline and the live status pill."""
 
-    H = 58
+    H = 54
 
-    def __init__(self, master, width, version="v3.4", bg=P["root"]):
+    def __init__(self, master, width, bg=P["root"]):
         super().__init__(master, width=width, height=self.H, bg=bg,
                          highlightthickness=0, bd=0)
         self._bg = bg
         self._width = width
         self.create_image(0, 0, anchor="nw", image=aura(260, self.H, "#8FA0FF", bg, 60))
-        self.create_image(0, 2, anchor="nw",
-                          image=vgrad(44, 44, 12, "#272B4A", "#171A2B", "#46507E", bg))
-        self.create_text(22, 24, text="声", fill="#E9ECFF", font=(FONT_TITLE, 14))
-        self._title = self.create_text(58, 5, anchor="nw", text="PUBG脚步声增强",
+        self.create_image(0, 6, anchor="nw",
+                          image=vgrad(42, 42, 11, "#272B4A", "#171A2B", "#46507E", bg))
+        self.create_text(21, 27, text="声", fill="#E9ECFF", font=(FONT_TITLE, 14))
+        self._title = self.create_text(56, 15, anchor="nw", text="PUBG脚步声增强",
                                        fill=P["bright"], font=(FONT_TITLE, 17))
-        tw = measure("PUBG脚步声增强", (FONT_TITLE, 17))
-        self.create_image(58 + tw + 8, 9, anchor="nw",
-                          image=rounded(38, 17, 8, "#1E2234", "#3B4166", 1, bg))
-        self.create_text(58 + tw + 27, 18, text=version, fill="#A9B4FF", font=(FONT_NUM, 7))
-        self.create_text(58, 32, anchor="nw", text="只处理音频流 · 实时增强",
-                         fill="#7C7F8E", font=(FONT, 8))
         self._px = width - 104
         self._pill_w = 104
-        self.create_image(self._px, 14, anchor="nw",
-                          image=rounded(self._pill_w, 26, 13, "#101219", "#2A2C38", 1, bg))
+        self._pill = self.create_image(self._px, 14, anchor="nw",
+                                       image=rounded(self._pill_w, 26, 13, "#101219", "#2A2C38", 1, bg))
         self._dot = self.create_image(0, 0, anchor="center",
                                       image=dot(7, P["faint"], "#101219"))
         self._txt = self.create_text(0, 0, anchor="w", text="未运行",
                                      fill=P["dim"], font=(FONT, 8))
+        self._state_text, self._state_fg, self._state_dot = "未运行", P["dim"], P["faint"]
+        self.bind("<Configure>", self._on_resize)
         self.set_state("未运行", P["dim"], P["faint"])
+
+    def _on_resize(self, e):
+        """Keep the status pill glued to the right edge when the window grows."""
+        px = max(180, e.width - 104)
+        if abs(px - self._px) > 1:
+            self._px = px
+            self.coords(self._pill, self._px, 14)
+            self.set_state(self._state_text, self._state_fg, self._state_dot)
+
     def set_state(self, text, fg, dot_color=None):
+        self._state_text, self._state_fg, self._state_dot = text, fg, dot_color or fg
         tw = measure(text, (FONT, 8))
         group = 7 + 8 + tw
         left = self._px + (self._pill_w - group) / 2
@@ -646,6 +652,11 @@ class ControlRow(tk.Canvas):
         self._redraw()
 
     def _wheel(self, e):
+        # A bare wheel scrolls the page, not the slider: changing an audio
+        # parameter by accident while reading the cards is worse than useful.
+        # Ctrl + wheel still offers fine adjustment for people who want it.
+        if not (e.state & 0x0004):
+            return
         v = self.value + (self.step if e.delta > 0 else -self.step)
         v = max(self.vmin, min(self.vmax, round(v / self.step) * self.step))
         if v != self.value:
@@ -653,6 +664,7 @@ class ControlRow(tk.Canvas):
             self._redraw()
             if self.on_change:
                 self.on_change(v)
+        return "break"
 
     def _apply(self, x):
         v = self._v_for(x)
@@ -851,6 +863,11 @@ def init_ttk(root):
     root.option_add("*TCombobox*Listbox.selectBackground", "#2A2E50")
     root.option_add("*TCombobox*Listbox.selectForeground", P["accent_soft"])
     root.option_add("*TCombobox*Listbox.font", (FONT, 9))
+    style.configure("Dark.Vertical.TScrollbar", background="#232633", troughcolor=P["root"],
+                    bordercolor=P["root"], darkcolor="#232633", lightcolor="#232633",
+                    arrowcolor="#6C7080", relief="flat", borderwidth=0, width=9)
+    style.map("Dark.Vertical.TScrollbar",
+              background=[("active", "#333750"), ("pressed", "#3D4263")])
     root._fb_ttk = True
 
 

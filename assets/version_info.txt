@@ -5,8 +5,8 @@
 # and with the file metadata restrictions in the SignPath artifact configuration.
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(3, 5, 0, 0),
-    prodvers=(3, 5, 0, 0),
+    filevers=(3, 5, 1, 0),
+    prodvers=(3, 5, 1, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -21,12 +21,12 @@ VSVersionInfo(
         u'040904B0',
         [StringStruct(u'CompanyName', u'FootstepBoost Project'),
         StringStruct(u'FileDescription', u'PUBG footsteps enhancer - system audio post-processing'),
-        StringStruct(u'FileVersion', u'3.5.0.0'),
+        StringStruct(u'FileVersion', u'3.5.1.0'),
         StringStruct(u'InternalName', u'FootstepBoost'),
         StringStruct(u'LegalCopyright', u'Copyright (c) 2026 FootstepBoost Project. MIT License.'),
         StringStruct(u'OriginalFilename', u'FootstepBoost.exe'),
         StringStruct(u'ProductName', u'FootstepBoost'),
-        StringStruct(u'ProductVersion', u'3.5.0.0')])
+        StringStruct(u'ProductVersion', u'3.5.1.0')])
       ])
     ,
     VarFileInfo([VarStruct(u'Translation', [1033, 1200])])
