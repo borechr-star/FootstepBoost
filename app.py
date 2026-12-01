@@ -8,7 +8,6 @@ import json
 import math
 import os
 import queue
-import re
 import sys
 import threading
 import time
@@ -20,9 +19,10 @@ from core.engine import Engine, list_output_devices, default_output_index
 from ui_theme import (P, FONT, FONT_NUM, FONT_TITLE, Card, ChipButton, ControlRow, Hero,
                       Meter, PillButton, Segmented, SelectField, StatStrip, Switch,
                       init_ttk, reset as ui_reset)
+from window_chrome import WindowChrome
 
 APP_NAME = "FootstepBoost"
-VERSION = "3.5.3"
+VERSION = "3.5.4"
 VERSION_TAG = "v" + VERSION
 CONFIG_DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "FootstepBoost")
 CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
@@ -373,7 +373,13 @@ class App:
         init_ttk(self.root)
         self.root.title("PUBG脚步声增强 " + VERSION_TAG)
         self.root.configure(bg=C["bg"])
-        self.root.geometry("%dx%d" % (self.W, self.H))
+        # set the position before the first map: Tk otherwise lets Windows
+        # cascade the window and a later geometry call is undone at map time
+        sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+        w = min(self.W, max(420, sw - 40))
+        h = min(self.H, max(480, sh - 80))
+        self.root.geometry("%dx%d+%d+%d" % (
+            w, h, max(0, (sw - w) // 2), max(0, (sh - h) // 2 - 24)))
         self.root.minsize(480, 560)
         self.root.resizable(True, True)
         try:
@@ -391,12 +397,13 @@ class App:
         self.root._resizing = False
         self._resize_job = None
         self._win_size = None
+        self._title_click = (0, 0, 0)
+        self.chrome = None
         self.root.bind("<Configure>", self._on_root_configure)
         self._build()
         self._btn("idle")
         self._apply_mode_ui(self.cfg.get("mode", "process"))
-        self.root.after(80, self._place_initial)
-        self._dark_titlebar()
+        self._install_chrome()
         self._restore_leftovers()
         self._restore_pick()
         self.refresh_processes()
@@ -421,18 +428,61 @@ class App:
             self._manual = (hits[0][0], hits[0][1])
 
     # ------------------------------------------------------------------ ui
-    def _dark_titlebar(self):
+    def _install_chrome(self):
+        """Replace the OS caption with the hero bar and native resize grips."""
+        self.hero.on_minimize = lambda: self.root.iconify()
+        self.hero.on_maximize = self._toggle_maximize
+        self.hero.on_close = self.on_close
+        self.hero.bind("<ButtonPress-1>", self._title_press, add="+")
+        self.hero.bind("<B1-Motion>", self._title_motion, add="+")
+        self.hero.bind("<ButtonRelease-1>", self._title_release, add="+")
+        self.chrome = WindowChrome(self.root, bg=C["bg"], on_close=self.on_close,
+                                   on_state=self._chrome_state)
+
+    def _toggle_maximize(self):
+        if self.chrome is not None:
+            self.chrome.toggle_maximize()
+
+    def _chrome_state(self, zoomed):
         try:
-            hwnd = ctypes.windll.user32.GetParent(self.root.winfo_id())
-            dwm = ctypes.WinDLL("dwmapi")
-            val = ctypes.c_int(1)
-            for attr in (20, 19):
-                dwm.DwmSetWindowAttribute(hwnd, attr, ctypes.byref(val), ctypes.sizeof(val))
-            if not getattr(self, "_dark_retry", False):
-                self._dark_retry = True
-                self.root.after(400, self._dark_titlebar)
+            self.hero.set_maximized(zoomed)
         except Exception:
             pass
+
+    def _on_caption(self, event):
+        try:
+            tags = self.hero.gettags("current")
+        except Exception:
+            tags = ()
+        return any(t.startswith("wb") for t in tags)
+
+    def _title_press(self, event):
+        """Start a native window move, but let a second click maximize."""
+        if self._on_caption(event):
+            return
+        if self.chrome is None or not self.chrome.attached:
+            return
+        now = int(getattr(event, "time", 0) or 0)
+        last, lx, ly = self._title_click
+        self._title_click = (now, event.x_root, event.y_root)
+        if now and 0 <= now - last <= 400 and abs(event.x_root - lx) <= 6 \
+                and abs(event.y_root - ly) <= 6:
+            self._title_click = (0, 0, 0)
+            self.chrome.end_move()
+            self.chrome.toggle_maximize()
+            return "break"
+        self.chrome.start_move(event)
+        return "break"
+
+    def _title_motion(self, event):
+        if self.chrome is not None:
+            self.chrome.move_motion(event)
+        return "break"
+
+    def _title_release(self, event):
+        if self.chrome is not None:
+            self.chrome.end_move(event)
+        return "break"
 
     def _place_initial(self):
         """Center the window once at startup.
@@ -648,8 +698,8 @@ class App:
 
     def _build(self):
         # header ---------------------------------------------------------
-        self.hero = Hero(self.root, width=self.W - 2 * self.PAD, bg=C["bg"])
-        self.hero.pack(fill="x", padx=self.PAD, pady=(2, 5))
+        self.hero = Hero(self.root, width=self.W, bg=C["bg"])
+        self.hero.pack(fill="x", padx=0, pady=(0, 5))
         self._set_state("未运行", C["dim"], C["faint"])
 
         # footer first, anchored to the bottom edge: on a short screen the
@@ -790,79 +840,7 @@ class App:
         self.stats.pack(fill="x", pady=(5, 0))
         tk.Frame(body, bg=C["bg"], height=8).pack(fill="x")
 
-        self._make_grips()
-
     # ------------------------------------------------------------- resizing
-    GRIP = 5
-    GRIP_CORNER = 10
-
-    def _make_grips(self):
-        """Invisible handles along the window edges.
-
-        The native sizing border is only a couple of pixels wide; these give
-        the whole outer 5 px (10 px at the corners) a grab area and the proper
-        resize cursor.
-        """
-        g, c = self.GRIP, self.GRIP_CORNER
-        specs = (
-            ("n", {"x": c, "y": 0, "relwidth": 1, "width": -2 * c, "height": g}, "size_ns"),
-            ("s", {"x": c, "rely": 1, "y": -g, "relwidth": 1, "width": -2 * c,
-                   "height": g}, "size_ns"),
-            ("w", {"x": 0, "y": c, "relheight": 1, "height": -2 * c, "width": g}, "size_we"),
-            ("e", {"relx": 1, "x": -g, "y": c, "relheight": 1, "height": -2 * c,
-                   "width": g}, "size_we"),
-            ("nw", {"x": 0, "y": 0, "width": c, "height": c}, "size_nw_se"),
-            ("ne", {"relx": 1, "x": -c, "y": 0, "width": c, "height": c}, "size_ne_sw"),
-            ("sw", {"x": 0, "rely": 1, "y": -c, "width": c, "height": c}, "size_nw_se"),
-            ("se", {"relx": 1, "x": -c, "rely": 1, "y": -c, "width": c, "height": c},
-             "size_ne_sw"),
-        )
-        self._grips = []
-        self._rz = None
-        for name, opts, cursor in specs:
-            f = tk.Frame(self.root, bg=C["bg"], bd=0, highlightthickness=0,
-                         cursor=cursor, takefocus=0)
-            f.place(**opts)
-            f.bind("<Button-1>", lambda e, d=name: self._grip_press(e, d))
-            f.bind("<B1-Motion>", self._grip_drag)
-            f.bind("<ButtonRelease-1>", self._grip_end)
-            f.lift()
-            self._grips.append(f)
-
-    def _grip_press(self, e, edge):
-        try:
-            m = re.match(r"(\d+)x(\d+)([+-]\d+)([+-]\d+)", self.root.wm_geometry())
-            w0, h0 = int(m.group(1)), int(m.group(2))
-            x0, y0 = int(m.group(3)), int(m.group(4))
-        except Exception:
-            w0, h0 = self.root.winfo_width(), self.root.winfo_height()
-            x0, y0 = self.root.winfo_x(), self.root.winfo_y()
-        self._rz = (edge, e.x_root, e.y_root, w0, h0, x0, y0)
-        return "break"
-
-    def _grip_drag(self, e):
-        if not self._rz:
-            return "break"
-        edge, px, py, w0, h0, x0, y0 = self._rz
-        dx, dy = e.x_root - px, e.y_root - py
-        minw, minh = 480, 560
-        w, h, x, y = w0, h0, x0, y0
-        if "e" in edge:
-            w = max(minw, w0 + dx)
-        if "w" in edge:
-            w = max(minw, w0 - dx)
-            x = x0 + (w0 - w)
-        if "s" in edge:
-            h = max(minh, h0 + dy)
-        if "n" in edge:
-            h = max(minh, h0 - dy)
-            y = y0 + (h0 - h)
-        self.root.geometry("%dx%d+%d+%d" % (w, h, x, y))
-        return "break"
-
-    def _grip_end(self, e):
-        self._rz = None
-        return "break"
 
     def _group(self, parent, title):
         """Left caption with a hairline filling the rest of the row."""
@@ -1231,6 +1209,11 @@ class App:
             pass
         save_config(self.cfg)
         self._stop_tray()
+        if self.chrome is not None:
+            try:
+                self.chrome.detach()
+            except Exception:
+                pass
         try:
             self.root.destroy()
         except Exception:

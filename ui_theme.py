@@ -222,8 +222,9 @@ class Card(tk.Canvas):
                                       fill="#5E6170", font=(FONT_NUM, 7))
         self._sep = self.create_line(pad, 26, width - pad, 26, fill="#21232D")
         self.body = tk.Frame(self, bg=fill, bd=0, highlightthickness=0)
+        self._body_w = width - 2 * pad
         self._win = self.create_window(pad, self.BODY_Y, window=self.body, anchor="nw",
-                                       width=width - 2 * pad)
+                                       width=self._body_w)
         self.body.bind("<Configure>", self._on_body)
         self.bind("<Configure>", self._on_resize)
         self._paint_job = None
@@ -240,10 +241,19 @@ class Card(tk.Canvas):
         self.coords(self._cap, self._pad + 11, 7)
         self.coords(self._note, w - self._pad, 13)
         self.coords(self._sep, self._pad, 26, w - self._pad, 26)
-        self.itemconfigure(self._win, width=w - 2 * self._pad)
+        body_w = w - 2 * self._pad
+        if body_w != self._body_w:
+            # each itemconfigure(width=...) re-lays out every widget in the
+            # card, and a single drag step fires <Configure> several times;
+            # only touch the body when its width really changed
+            self._body_w = body_w
+            self.itemconfigure(self._win, width=body_w)
 
     def _on_resize(self, e):
-        self._schedule()
+        # the plate is a handful of polygon points now, cheap enough to follow
+        # every native resize step instead of waiting for idle (which starves
+        # while the mouse is held down)
+        self._redraw()
 
     def _on_body(self, e):
         self._body_h = max(1, e.height)
@@ -291,23 +301,38 @@ class Card(tk.Canvas):
 
 # --------------------------------------------------------------------- hero
 class Hero(tk.Canvas):
-    """Brand block, version chip, tagline and the live status pill."""
+    """Brand block and title bar: logo, title, status pill, window buttons.
+
+    The native caption is hidden by window_chrome, so this widget doubles as
+    the drag area.  The three caption buttons are drawn as canvas items and
+    keep the same footprint as the Windows 11 caption buttons.
+    """
 
     H = 54
+    BTN_W = 36
+    BTN_H = 30
+    BTN_TOP = 12
+    BTN_AREA = BTN_W * 3
+    PILL_GAP = 8
 
     def __init__(self, master, width, bg=P["root"]):
         super().__init__(master, width=width, height=self.H, bg=bg,
                          highlightthickness=0, bd=0)
         self._bg = bg
         self._width = width
+        self.on_minimize = None
+        self.on_maximize = None
+        self.on_close = None
+        self._maxed = False
+        self._hover_btn = None
         self.create_image(0, 0, anchor="nw", image=aura(260, self.H, "#8FA0FF", bg, 60))
         self.create_image(0, 6, anchor="nw",
                           image=vgrad(42, 42, 11, "#272B4A", "#171A2B", "#46507E", bg))
         self.create_text(21, 27, text="声", fill="#E9ECFF", font=(FONT_TITLE, 14))
         self._title = self.create_text(56, 15, anchor="nw", text="PUBG脚步声增强",
                                        fill=P["bright"], font=(FONT_TITLE, 17))
-        self._px = width - 104
         self._pill_w = 104
+        self._px = max(180, width - self.BTN_AREA - self.PILL_GAP - self._pill_w)
         self._pill = self.create_image(self._px, 14, anchor="nw",
                                        image=rounded(self._pill_w, 26, 13, "#101219", "#2A2C38", 1, bg))
         self._dot = self.create_image(0, 0, anchor="center",
@@ -317,14 +342,103 @@ class Hero(tk.Canvas):
         self._state_text, self._state_fg, self._state_dot = "未运行", P["dim"], P["faint"]
         self.bind("<Configure>", self._on_resize)
         self.set_state("未运行", P["dim"], P["faint"])
+        self._init_buttons()
 
+    # ------------------------------------------------------- caption buttons
+    def _init_buttons(self):
+        self._btn_rects = {}
+        for name in ("min", "max", "close"):
+            tag = "wb_" + name
+            rect = self.create_rectangle(0, 0, 0, 0, fill=self._bg, outline="",
+                                         tags=(tag, "wb"))
+            self._btn_rects[name] = rect
+            self.tag_bind(tag, "<Enter>", lambda e, n=name: self._hover(n, True))
+            self.tag_bind(tag, "<Leave>", lambda e, n=name: self._hover(n, False))
+            self.tag_bind(tag, "<Button-1>", lambda e, n=name: self._click(n))
+        self._layout_buttons()
+
+    def _layout_buttons(self):
+        if not getattr(self, "_btn_rects", None):
+            return
+        width = self.winfo_width()
+        if width <= 1:
+            width = self._width
+        x0 = width - self.BTN_AREA
+        for i, name in enumerate(("min", "max", "close")):
+            x = x0 + i * self.BTN_W
+            self.coords(self._btn_rects[name], x + 2, self.BTN_TOP,
+                        x + self.BTN_W - 2, self.BTN_TOP + self.BTN_H)
+            self._draw_glyph(name, x + self.BTN_W / 2, self.BTN_TOP + self.BTN_H / 2)
+
+    def _glyph_color(self, name):
+        if self._hover_btn == name:
+            return "#FFFFFF" if name == "close" else "#EDEFF8"
+        return "#A9ACBB"
+
+    def _draw_glyph(self, name, cx, cy):
+        self.delete("wbg_" + name)
+        color = self._glyph_color(name)
+        tags = ("wb_" + name, "wbg_" + name, "wb")
+        if name == "min":
+            self.create_line(cx - 5, cy, cx + 5, cy, fill=color, width=1, tags=tags)
+        elif name == "close":
+            self.create_line(cx - 5, cy - 5, cx + 5, cy + 5, fill=color, width=1, tags=tags)
+            self.create_line(cx - 5, cy + 5, cx + 5, cy - 5, fill=color, width=1, tags=tags)
+        elif self._maxed:
+            self.create_rectangle(cx - 5, cy - 3, cx + 3, cy + 5, outline=color,
+                                  width=1, tags=tags)
+            self.create_line(cx - 3, cy - 5, cx + 5, cy - 5, cx + 5, cy + 3,
+                             fill=color, width=1, tags=tags)
+        else:
+            self.create_rectangle(cx - 5, cy - 5, cx + 5, cy + 5, outline=color,
+                                  width=1, tags=tags)
+
+    def _hover(self, name, on):
+        if on:
+            self._hover_btn = name
+            self.configure(cursor="hand2")
+        elif self._hover_btn == name:
+            self._hover_btn = None
+            self.configure(cursor="")
+        hovered = self._hover_btn == name
+        if name == "close" and hovered:
+            self.itemconfigure(self._btn_rects[name], fill="#C42B1C")
+        elif hovered:
+            self.itemconfigure(self._btn_rects[name], fill="#1E2029")
+        else:
+            self.itemconfigure(self._btn_rects[name], fill=self._bg)
+        self._paint_glyph(name)
+
+    def _paint_glyph(self, name):
+        color = self._glyph_color(name)
+        for item in self.find_withtag("wbg_" + name):
+            if self.type(item) == "rectangle":
+                self.itemconfigure(item, outline=color)
+            else:
+                self.itemconfigure(item, fill=color)
+
+    def _click(self, name):
+        cb = {"min": self.on_minimize, "max": self.on_maximize,
+              "close": self.on_close}.get(name)
+        if cb is not None:
+            cb()
+        return "break"
+
+    def set_maximized(self, flag):
+        flag = bool(flag)
+        if flag != self._maxed:
+            self._maxed = flag
+            self._layout_buttons()
+
+    # ------------------------------------------------------------- layout
     def _on_resize(self, e):
-        """Keep the status pill glued to the right edge when the window grows."""
-        px = max(180, e.width - 104)
+        """Keep the status pill and caption buttons glued to the right edge."""
+        px = max(180, e.width - self.BTN_AREA - self.PILL_GAP - self._pill_w)
         if abs(px - self._px) > 1:
             self._px = px
             self.coords(self._pill, self._px, 14)
             self.set_state(self._state_text, self._state_fg, self._state_dot)
+        self._layout_buttons()
 
     def set_state(self, text, fg, dot_color=None):
         self._state_text, self._state_fg, self._state_dot = text, fg, dot_color or fg
@@ -670,8 +784,9 @@ class ControlRow(tk.Canvas):
         self.create_text(0, mid, anchor="w", text=self.label,
                          fill=(P["dim"] if not hot else P["text"]), font=(FONT, 9))
         x0, x1 = self._track()
-        self.create_image(x0, mid, anchor="w",
-                          image=rounded(max(4, x1 - x0), 6, 3, P["track"], None, 0, self._bg))
+        # a plain rectangle avoids rendering a fresh PIL pill for every width
+        # step while the window is being dragged (the track is only 6 px tall)
+        self.create_rectangle(x0, mid - 3, x1, mid + 3, fill=P["track"], width=0)
         kx = self._x_for(self.value)
         if kx > x0 + 1:
             self.create_rectangle(x0 + 2, mid - 2, kx, mid + 2, fill="#8491F0", width=0)
@@ -846,8 +961,7 @@ class Meter(tk.Canvas):
         self.create_text(0, mid, anchor="w", text=self._label, fill="#727588",
                          font=(FONT, 8, "bold"))
         x0, x1 = 34, w - 60
-        self.create_image(x0, mid, anchor="w",
-                          image=rounded(max(6, x1 - x0), 8, 4, P["track"], None, 0, self._bg))
+        self.create_rectangle(x0, mid - 4, x1, mid + 4, fill=P["track"], width=0)
         if self.level > 0.004:
             fx = x0 + int((x1 - x0) * self.level)
             self.create_rectangle(x0 + 3, mid - 3, fx, mid + 3, fill=self._color, width=0)
