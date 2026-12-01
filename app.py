@@ -7,6 +7,8 @@ import ctypes
 import json
 import math
 import os
+import queue
+import sys
 import threading
 import time
 import tkinter as tk
@@ -19,7 +21,7 @@ from ui_theme import (P, FONT, FONT_NUM, FONT_TITLE, Card, ChipButton, ControlRo
                       init_ttk, reset as ui_reset)
 
 APP_NAME = "FootstepBoost"
-VERSION = "3.4.1"
+VERSION = "3.5.0"
 VERSION_TAG = "v" + VERSION
 CONFIG_DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "FootstepBoost")
 CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
@@ -42,8 +44,21 @@ DEFAULTS = {
     "pick_name": "",
     "duck": True,
     "duck_level": 0.03,
+    "latency": "balanced",
+    "tray": True,
+    "autostart": False,
     "params": dict(dsp.PRESETS["arena"], preset="arena", limiter=True),
 }
+
+LATENCY_PROFILES = {
+    # look-ahead: how far the processed copy trails the live audio; it is what
+    # gives the limiter time to pull the gain down before a blast
+    "balanced": dict(lookahead_ms=21.3, buffer_ms=30.0, prefill_ms=30),
+    "low": dict(lookahead_ms=10.7, buffer_ms=18.0, prefill_ms=18),
+}
+
+RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+RUN_VALUE = "FootstepBoost"
 
 # the chain was rebuilt in v2; v1 numbers mean something else now, so they are
 # not migrated. values are clamped in case a config was hand-edited.
@@ -125,6 +140,49 @@ def save_config(cfg):
             json.dump(cfg, f, ensure_ascii=False, indent=2)
     except Exception:
         pass
+
+
+def res_path(*parts):
+    base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base, *parts)
+
+
+def _autostart_command():
+    """What Windows should launch at logon: the exe itself when frozen,
+    otherwise pythonw + this script (a console window would flash otherwise)."""
+    if getattr(sys, "frozen", False):
+        return '"%s"' % os.path.abspath(sys.executable)
+    exe = sys.executable
+    pyw = os.path.join(os.path.dirname(exe), "pythonw.exe")
+    if os.path.exists(pyw):
+        exe = pyw
+    return '"%s" "%s"' % (exe, os.path.abspath(sys.argv[0]))
+
+
+def autostart_enabled():
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
+            winreg.QueryValueEx(k, RUN_VALUE)
+        return True
+    except Exception:
+        return False
+
+
+def set_autostart(on):
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
+            if on:
+                winreg.SetValueEx(k, RUN_VALUE, 0, winreg.REG_SZ, _autostart_command())
+            else:
+                try:
+                    winreg.DeleteValue(k, RUN_VALUE)
+                except FileNotFoundError:
+                    pass
+        return True
+    except Exception:
+        return False
 
 
 class ProcessPicker(tk.Toplevel):
@@ -262,6 +320,47 @@ class ProcessPicker(tk.Toplevel):
             self.destroy()
 
 
+class Tray:
+    """pystray wrapper.
+
+    Menu clicks arrive on the tray thread, so they are only pushed into a
+    queue; the Tk loop drains it. Touching Tk from another thread is the usual
+    way to get a random "main thread is not in main loop" crash.
+    """
+
+    def __init__(self, app, icon_path):
+        import pystray
+        from PIL import Image
+        self.app = app
+        self._icon = pystray.Icon(
+            "FootstepBoost",
+            Image.open(icon_path),
+            "FootstepBoost",
+            menu=pystray.Menu(
+                pystray.MenuItem("显示窗口", lambda: app.tray_q.put("show"), default=True),
+                pystray.MenuItem("开始 / 停止", lambda: app.tray_q.put("run")),
+                pystray.MenuItem("旁通对比", lambda: app.tray_q.put("bypass")),
+                pystray.Menu.SEPARATOR,
+                pystray.MenuItem("退出", lambda: app.tray_q.put("quit")),
+            ),
+        )
+
+    def start(self):
+        self._icon.run_detached()
+
+    def notify(self, title, text):
+        try:
+            self._icon.notify(text, title)
+        except Exception:
+            pass
+
+    def stop(self):
+        try:
+            self._icon.stop()
+        except Exception:
+            pass
+
+
 class App:
     def __init__(self):
         self.W, self.H, self.PAD = 520, 880, 16
@@ -276,12 +375,16 @@ class App:
         self.root.geometry("%dx%d" % (self.W, self.H))
         self.root.resizable(False, False)
         try:
-            self.root.iconbitmap(os.path.join(os.path.dirname(__file__), "assets", "icon.ico"))
+            self.root.iconbitmap(res_path("assets", "icon.ico"))
         except Exception:
             pass
         self.starting = False
         self._save_job = None
         self._save_seq = 0
+        self.tray_q = queue.Queue()
+        self._tray = None
+        self._hidden = False
+        self._state_text = "未运行"
         self._build()
         self._btn("idle")
         self._apply_mode_ui(self.cfg.get("mode", "process"))
@@ -293,6 +396,8 @@ class App:
         self.refresh_devices()
         self._tick()
         self._hotkey_thread()
+        if self.cfg.get("tray", True):
+            self.root.after(400, lambda: self._start_tray(silent=True))
 
     def _restore_pick(self):
         """A manually picked target is remembered by exe name and re-resolved
@@ -359,7 +464,17 @@ class App:
         self.main_btn.configure(text=text, bg=fill, fg=fg, border=border)
 
     def _set_state(self, text, fg, dot_color=None):
+        self._state_text = text
         self.hero.set_state(text, fg, dot_color or fg)
+
+    def _tiny_switch(self, parent, text, value, cmd):
+        box = tk.Frame(parent, bg=C["bg"])
+        box.pack(side="left", padx=(0, 18))
+        sw = Switch(box, value=value, command=cmd, bg=C["bg"])
+        sw.pack(side="left")
+        tk.Label(box, text=text, bg=C["bg"], fg="#6E7183", font=(FONT, 8)).pack(
+            side="left", padx=(6, 0))
+        return sw
 
     # settings persist on their own; the footer only reports it
     def _autosave(self, delay=600):
@@ -450,6 +565,15 @@ class App:
         self.save_state = tk.Label(sub, text="设置自动保存", bg=C["bg"], fg="#4E5162",
                                    font=(FONT, 8))
         self.save_state.pack(side="right")
+        res = tk.Frame(foot, bg=C["bg"])
+        res.pack(fill="x", pady=(5, 0))
+        self.tray_switch = self._tiny_switch(res, "关闭驻留托盘",
+                                            bool(self.cfg.get("tray", True)), self._on_tray)
+        self.auto_switch = self._tiny_switch(res, "开机自启",
+                                            autostart_enabled(), self._on_autostart)
+        self.hotkey_lbl = tk.Label(foot, text="全局热键  Ctrl+Alt + B 旁通", bg=C["bg"],
+                                   fg="#4A4D5E", font=(FONT, 8), anchor="w")
+        self.hotkey_lbl.pack(fill="x", pady=(3, 0))
 
         body = tk.Frame(self.root, bg=C["bg"])
         body.pack(fill="both", expand=True, padx=self.PAD)
@@ -490,6 +614,19 @@ class App:
         self.out_box = SelectField(self.out_row, bg=C["card"])
         self.out_box.pack(side="left", fill="x", expand=True, padx=(2, 0))
         self.out_box.combo.bind("<<ComboboxSelected>>", self._on_out_device)
+
+        # latency profile: the only knob that trades protection for response
+        lat_row = tk.Frame(src, bg=C["card"])
+        lat_row.pack(fill="x", pady=(6, 0))
+        tk.Label(lat_row, text="延迟", bg=C["card"], fg=C["faint"], font=(FONT, 8),
+                 width=4, anchor="w").pack(side="left")
+        self.lat_switch = Switch(lat_row, value=self.cfg.get("latency") == "low",
+                                 command=self._on_latency, bg=C["card"])
+        self.lat_switch.pack(side="left", padx=(2, 8))
+        self.lat_note = tk.Label(lat_row, text="", bg=C["card"], fg=C["dim"],
+                                 font=(FONT, 8), anchor="w")
+        self.lat_note.pack(side="left", fill="x", expand=True)
+        self._refresh_latency_note()
 
         self.hint = tk.Label(src, text="", bg=C["card"], fg=C["faint"], font=(FONT, 8), height=1,
                              anchor="w", justify="left", wraplength=self.W - 2 * self.PAD - 30)
@@ -657,10 +794,16 @@ class App:
         if 0 <= i < len(getattr(self, "_out_devices", [])):
             self.cfg["out_device"] = self._out_devices[i][0]
             self.cfg["out_device_name"] = self._out_devices[i][1]
+        target_name = ""
+        if mode == "process":
+            target_name = next((n for p, n in getattr(self, "_procs", []) if p == pid), "")
+            target_name = target_name or (self.cfg.get("pick_name") or "").strip()
+        prof = LATENCY_PROFILES.get(self.cfg.get("latency", "balanced"), LATENCY_PROFILES["balanced"])
         cfg = dict(mode=mode, pid=pid, device_id=device_id, out_device=out_dev,
+                   target_name=target_name,
                    duck=self.cfg.get("duck", True) and mode == "process",
                    duck_level=self.cfg.get("duck_level", 0.03),
-                   block=512, params=dict(self.cfg["params"]))
+                   block=512, params=dict(self.cfg["params"]), **prof)
         if out_dev is None:
             cfg["out_device"] = default_output_index()
         self.starting = True
@@ -720,7 +863,7 @@ class App:
         if mode == "process":
             n = len(getattr(self, "_procs", []) or [])
             if self.engine.running:
-                txt = "运行中锁定音源；要换目标或模式，先点「停止增强」。"
+                txt = "运行中锁定音源；游戏重启会自动重挂，要换目标或模式先点「停止增强」。"
             elif not n:
                 txt = "① 启动 PUBG　② 点「刷新列表」　③ 点「开始增强」；列表为空时用「选择进程」。"
             else:
@@ -831,6 +974,98 @@ class App:
             self.cfg["out_device_name"] = self._out_devices[i][1]
             self._autosave()
 
+    def _on_latency(self):
+        self.cfg["latency"] = "low" if self.lat_switch.get() else "balanced"
+        self._refresh_latency_note()
+        if self.engine.running:
+            self.hint.configure(text="延迟档已记录，停止后重新开始才会生效。", fg=C["warn"])
+        self._autosave()
+
+    def _refresh_latency_note(self):
+        low = self.cfg.get("latency") == "low"
+        self.lat_note.configure(
+            text=("低延迟 · 前瞻 10.7 + 缓冲 18 毫秒，比标准档少 22 毫秒" if low
+                  else "标准 · 前瞻 21.3 + 缓冲 30 毫秒，枪声保护更足"),
+            fg=(C["accent_soft"] if low else C["dim"]))
+
+    # ------------------------------------------------------------- resident
+    def _start_tray(self, silent=True):
+        if self._tray is not None:
+            return True
+        try:
+            self._tray = Tray(self, res_path("assets", "icon.ico"))
+            self._tray.start()
+            return True
+        except Exception:
+            self._tray = None
+            if not silent:
+                messagebox.showwarning("托盘不可用",
+                                       "未能启动托盘图标（需要 pystray 与 Pillow）。\n"
+                                       "重新打包后的版本会自带这两项依赖。", parent=self.root)
+            return False
+
+    def _stop_tray(self):
+        tray, self._tray = self._tray, None
+        if tray is not None:
+            try:
+                tray.stop()
+            except Exception:
+                pass
+
+    def _on_tray(self):
+        on = bool(self.tray_switch.get())
+        self.cfg["tray"] = on
+        self._autosave()
+        if on:
+            if not self._start_tray(silent=False):
+                self.cfg["tray"] = False
+                self.tray_switch.set(False)
+        else:
+            self._stop_tray()
+            if self._hidden:
+                self.show_window()
+
+    def _on_autostart(self):
+        on = bool(self.auto_switch.get())
+        if not set_autostart(on):
+            messagebox.showwarning("开机自启", "写入启动项失败，可能被安全软件拦截。",
+                                   parent=self.root)
+            self.auto_switch.set(autostart_enabled())
+            return
+        self.cfg["autostart"] = on
+        self._autosave()
+
+    def hide_window(self):
+        self._hidden = True
+        try:
+            self.root.withdraw()
+        except Exception:
+            pass
+        if self._tray is not None and not getattr(self, "_hide_notified", False):
+            self._hide_notified = True
+            self._tray.notify("已驻留托盘", "双击图标恢复窗口")
+
+    def show_window(self):
+        self._hidden = False
+        try:
+            self.root.deiconify()
+            self.root.lift()
+            self.root.focus_force()
+        except Exception:
+            pass
+
+    def quit_app(self):
+        try:
+            self.engine.shutdown()
+        except Exception:
+            pass
+        save_config(self.cfg)
+        self._stop_tray()
+        try:
+            self.root.destroy()
+        except Exception:
+            pass
+
     def _selected_pid(self):
         i = self.proc_box.current()
         if 0 <= i < len(getattr(self, "_procs", [])):
@@ -856,6 +1091,8 @@ class App:
 
     # ---------------------------------------------------------------- loop
     def _tick(self):
+        if self._drain_tray():
+            return
         try:
             st = self.engine.stats()
             if self.engine.running:
@@ -880,11 +1117,34 @@ class App:
                     elif winproc.find_by_name(*watched) and not any(
                             n.lower() in watched for _, n in self._procs):
                         self.refresh_processes()
-            if st["error"] and self.engine.running:
-                self._set_state("出错", C["err"])
+            if self.engine.running:
+                if st.get("capture_lost"):
+                    self._set_state("等待游戏进程…", C["warn"], C["warn"])
+                elif st["error"]:
+                    self._set_state("出错", C["err"])
+                elif self._state_text != "运行中":
+                    self._set_state("运行中", C["ok"], C["ok"])
         except Exception:
             pass
         self.root.after(120, self._tick)
+
+    def _drain_tray(self):
+        """Run pending tray commands on the Tk thread. Returns True when the
+        app is shutting down (the caller must stop rescheduling)."""
+        try:
+            while True:
+                act = self.tray_q.get_nowait()
+                if act == "show":
+                    self.show_window()
+                elif act == "run":
+                    self.toggle_run()
+                elif act == "bypass":
+                    self.toggle_bypass()
+                elif act == "quit":
+                    self.quit_app()
+                    return True
+        except queue.Empty:
+            return False
 
     def _restore_leftovers(self):
         try:
@@ -896,28 +1156,92 @@ class App:
             pass
 
     # ---------------------------------------------------------------- hotkey
+    # id, virtual-key, action. Ctrl+Alt is the modifier for all of them.
+    HOTKEYS = (
+        (1, 0x42, "bypass"),        # B
+        (2, 0x31, ("preset", "arena")),
+        (3, 0x32, ("preset", "cqb")),
+        (4, 0x33, ("preset", "long")),
+        (5, 0x26, ("nudge", 1.0)),  # Up
+        (6, 0x28, ("nudge", -1.0)),  # Down
+        (7, 0x20, "run"),           # Space
+    )
+
     def _hotkey_thread(self):
         def run():
             try:
-                user32 = __import__("ctypes").WinDLL("user32", use_last_error=True)
-                MOD_CONTROL, MOD_ALT, VK_B = 0x2, 0x1, 0x42
-                if not user32.RegisterHotKey(None, 1, MOD_CONTROL | MOD_ALT, VK_B):
+                import ctypes
+                from ctypes import wintypes
+                user32 = ctypes.WinDLL("user32", use_last_error=True)
+                MOD_CONTROL, MOD_ALT = 0x2, 0x1
+                live = {}
+                for hid, vk, action in self.HOTKEYS:
+                    if user32.RegisterHotKey(None, hid, MOD_CONTROL | MOD_ALT, vk):
+                        live[hid] = (vk, action)
+                if not live:
                     return
-                msg = __import__("ctypes").wintypes.MSG()
+                self.root.after(0, lambda: self._hotkey_legend(live))
+                msg = wintypes.MSG()
                 while user32.GetMessageW(msg, None, 0, 0) != 0:
-                    if msg.message == 0x0312:
-                        self.root.after(0, self.toggle_bypass)
+                    if msg.message != 0x0312:
+                        continue
+                    entry = live.get(int(msg.wParam))
+                    if entry is not None:
+                        action = entry[1]
+                        self.root.after(0, lambda a=action: self._hotkey_fire(a))
             except Exception:
                 pass
         threading.Thread(target=run, daemon=True).start()
 
-    def on_close(self):
+    def _hotkey_fire(self, action):
         try:
-            self.engine.shutdown()
+            if action == "bypass":
+                self.toggle_bypass()
+            elif action == "run":
+                self.toggle_run()
+            elif isinstance(action, tuple):
+                kind, arg = action
+                if kind == "preset":
+                    self._hotkey_preset(arg)
+                elif kind == "nudge":
+                    self._hotkey_nudge(arg)
         except Exception:
             pass
-        save_config(self.cfg)
-        self.root.destroy()
+
+    def _hotkey_preset(self, key):
+        try:
+            self.preset_seg.select(key, notify=False)
+        except Exception:
+            pass
+        self._on_preset(key)
+
+    def _hotkey_nudge(self, delta):
+        cur = float(self.cfg["params"].get("footstep_db", 0.0))
+        val = max(-2.0, min(15.0, round(cur + delta, 1)))
+        if abs(val - cur) > 1e-9:
+            self._on_param("footstep_db", val)
+
+    def _hotkey_legend(self, live):
+        names = {0x42: "B 旁通", 0x31: "1 竞技", 0x32: "2 近战",
+                 0x33: "3 远距", 0x26: "↑ 强度+", 0x28: "↓ 强度−", 0x20: "空格 启停"}
+        got = []
+        for hid, vk, _action in self.HOTKEYS:
+            if hid in live:
+                got.append(names.get(vk, ""))
+        text = ("全局热键  Ctrl+Alt + " + " · ".join(g for g in got if g)) if got else \
+               "全局热键不可用（已被其他程序占用）"
+        try:
+            self.hotkey_lbl.configure(text=text)
+        except Exception:
+            pass
+
+    def on_close(self):
+        # with a tray icon the window is just a view of a resident process:
+        # closing it must not cut the audio chain the user is listening to
+        if self._tray is not None and self.cfg.get("tray", True):
+            self.hide_window()
+            return
+        self.quit_app()
 
     def _selftest(self):
         self.seg.select("test")
@@ -929,7 +1253,7 @@ class App:
             print("SELFTEST ok=%s running=%s in=%.4f out=%.4f lat=%.0fms cpu=%.3f under=%d err=%r" % (
                 ok, st["running"], st["in"], st["out"], st["latency_ms"], st["cpu"], st["under"], st["error"]))
             self.engine.stop()
-            self.root.after(300, self.root.destroy)
+            self.root.after(300, self.quit_app)
 
         self.root.after(5000, finish)
 
@@ -948,7 +1272,7 @@ class App:
             except Exception:
                 pass
             self.engine.stop()
-            self.root.after(400, self.root.destroy)
+            self.root.after(400, self.quit_app)
 
         self.root.after(6500, finish)
 

@@ -33,6 +33,7 @@ if (Test-Path dist\FootstepBoost.exe) { Remove-Item -Force dist\FootstepBoost.ex
     --version-file assets\version_info.txt `
     --add-data "assets\icon.ico;assets" `
     --collect-all sounddevice `
+    --collect-all pystray `
     --exclude-module matplotlib --exclude-module pandas `
     app.py
 

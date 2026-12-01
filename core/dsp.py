@@ -90,7 +90,7 @@ LOOKAHEAD_S = 0.0213
 class Processor:
     """Block processor. configure() when params change, process() per block."""
 
-    def __init__(self, fs=48000, block=512):
+    def __init__(self, fs=48000, block=512, lookahead_s=None):
         self.fs = fs
         self.block = block
         self.params = None
@@ -123,7 +123,7 @@ class Processor:
         self._prev_lim = 1.0
         self._need_hist = [1.0, 1.0]
         self._need_now = 1.0
-        self._delay_n = max(64, int(round(LOOKAHEAD_S * fs)))
+        self._delay_n = max(64, int(round((LOOKAHEAD_S if lookahead_s is None else lookahead_s) * fs)))
         self._dl = None
 
     # -- configuration
@@ -202,6 +202,14 @@ class Processor:
     @property
     def delay_ms(self):
         return self._delay_n * 1000.0 / self.fs
+
+    def set_lookahead(self, seconds):
+        """Re-arm the look-ahead. Only sane between runs: changing the delay
+        while audio is flowing drops or repeats that many samples."""
+        d = max(32, int(round(float(seconds) * self.fs)))
+        if d != self._delay_n:
+            self._delay_n = d
+            self._dl = None
 
     # -- helpers
     @staticmethod

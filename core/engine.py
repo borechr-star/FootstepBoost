@@ -118,6 +118,21 @@ class Engine:
         self.test_gen = None
         self._stop_evt = threading.Event()
         self._target_ms = 30.0
+        self._out_device_arg = None
+        self._out_device_label = ""
+        self._reopen_lock = threading.Lock()
+        self._last_reopen = 0.0
+        self.reopens = 0
+        self._watch = None
+        # capture side: the game can be restarted between rounds, which leaves
+        # a process-loopback client attached to a pid that no longer exists
+        self._cap_mode = "process"
+        self._cap_pid = 0
+        self._target_name = ""
+        self._cap_lock = threading.RLock()
+        self._cap_retry_at = 0.0
+        self.capture_lost = False
+        self.recaptures = 0
 
     # ------------------------------------------------------------------ start
     def start(self, cfg):
@@ -129,9 +144,18 @@ class Engine:
             self._stop_evt.clear()
             self.ring = Ring(48000 * 0.25)
             mode = cfg.get("mode", "process")
+            self._cap_mode = mode
+            self._cap_pid = int(cfg.get("pid") or 0) if mode == "process" else 0
+            self._target_name = (cfg.get("target_name") or "").strip()
+            if mode == "process" and not self._target_name and self._cap_pid:
+                self._target_name = winproc.process_name(self._cap_pid) or ""
+            self.capture_lost = False
+            self._cap_retry_at = 0.0
+            self.recaptures = 0
             self._duck_pids = []
             self._orig_vol = {}
             self._makeup_db = 0.0
+            self._target_ms = float(cfg.get("buffer_ms", 30.0))
 
             try:
                 if mode == "test":
@@ -156,7 +180,8 @@ class Engine:
                     self.params["input_trim_db"] = self._makeup_db
                     self._bypass_gain = float(10.0 ** (self._makeup_db / 20.0))
 
-                self.proc = Processor(self.cap_sr, cfg.get("block", 512))
+                self.proc = Processor(self.cap_sr, cfg.get("block", 512),
+                                      lookahead_s=float(cfg.get("lookahead_ms", 21.3)) / 1000.0)
                 self.params.setdefault("input_trim_db", 0.0)
                 self.proc.configure(self.params)
 
@@ -174,6 +199,8 @@ class Engine:
                 while self.ring.count < prefill and time.time() < deadline and self.running:
                     time.sleep(0.01)
                 self.stream.start()
+                self._watch = threading.Thread(target=self._watch_loop, daemon=True, name="watchdog")
+                self._watch.start()
                 return True
             except Exception as e:
                 self.error = str(e)
@@ -189,10 +216,83 @@ class Engine:
                 st = sd.OutputStream(samplerate=sr, channels=2, dtype="float32", blocksize=512,
                                      device=device, callback=self._cb, latency="low", **kw)
                 self.stream_latency = float(st.latency) * 1000.0
+                self._out_device_arg = device
+                try:
+                    self._out_device_label = sd.query_devices(device)["name"]
+                except Exception:
+                    self._out_device_label = ""
                 return st
             except Exception as e:
                 last = e
         raise last
+
+    # ------------------------------------------------------------- self-heal
+    def _watch_loop(self):
+        """A device that is unplugged, switched in Windows or taken exclusively
+        by another app kills the output stream and the tool goes silent with
+        the UI still saying "运行中". Reopen it instead."""
+        while not self._stop_evt.is_set():
+            time.sleep(0.6)
+            if not self.running or self.stream is None or self._stop_evt.is_set():
+                continue
+            alive = True
+            try:
+                alive = bool(self.stream.active)
+            except Exception:
+                alive = False
+            if alive:
+                continue
+            if time.time() - self._last_reopen < 1.0:
+                continue
+            self._last_reopen = time.time()
+            self._reopen_stream()
+
+    def _trim_ring(self, keep_ms=40.0):
+        """After a stream reopen the ring holds everything that piled up while
+        nothing was consuming it. Dropping the oldest blocks puts the latency
+        back where it was instead of letting the 0.3 % drift control crawl back
+        for a minute."""
+        try:
+            keep = int(self.cap_sr * keep_ms / 1000.0)
+            with self.ring.lock:
+                if self.ring.count > keep:
+                    self.ring.count = keep
+        except Exception:
+            pass
+
+    def _reopen_stream(self):
+        if not self._reopen_lock.acquire(timeout=0.5):
+            return False
+        try:
+            if not self.running or self._stop_evt.is_set():
+                return False
+            old, self.stream = self.stream, None
+            if old is not None:
+                try:
+                    old.abort()
+                except Exception:
+                    pass
+                try:
+                    old.close()
+                except Exception:
+                    pass
+            candidates = [self._out_device_arg]
+            if self._out_device_arg is not None:
+                candidates.append(None)
+            for dev in candidates:
+                try:
+                    st = self._open_stream(self.cap_sr, dev)
+                    st.start()
+                    self.stream = st
+                    self._trim_ring()
+                    self.reopens += 1
+                    self.error = ""
+                    return True
+                except Exception as e:
+                    self.error = "输出设备重连失败：%s" % e
+            return False
+        finally:
+            self._reopen_lock.release()
 
     def _apply_duck(self, pids):
         # remember the pre-duck level of any session we meet for the first time,
@@ -232,19 +332,40 @@ class Engine:
     # ------------------------------------------------------------------ audio
     def _capture_loop(self):
         wa.co_init()
-        sr = self.cap_sr
         last_duck = 0.0
+        last_live = 0.0
         try:
             while not self._stop_evt.is_set():
                 if self.test_gen is not None:
                     block = self.test_gen.next_block(512)
                     self.ring.write(block)
                     continue
-                data = self._cap.read() if self._cap else None
+                cap = self._cap
+                if cap is None:
+                    # the target went away (or has not started rendering yet):
+                    # keep looking for its exe instead of dying silently
+                    self._try_recapture()
+                    time.sleep(0.05)
+                    continue
+                try:
+                    data = cap.read()
+                except Exception as e:
+                    self.error = "capture: %s" % e
+                    self._drop_capture()
+                    time.sleep(0.2)
+                    continue
                 if data is None or data.size == 0:
                     time.sleep(0.003)
                 else:
                     self.ring.write(data.astype(np.float32, copy=False))
+                # a restarted game leaves the loopback client attached to a dead
+                # pid: read() keeps returning silence, no error is ever raised
+                if self._cap_mode == "process" and time.time() - last_live > 1.0:
+                    last_live = time.time()
+                    if self._cap_pid and not winproc.process_name(self._cap_pid):
+                        self.capture_lost = True
+                        self._drop_capture()
+                        continue
                 # keep the game ducked even if it restarted its session / process
                 if self._root_pid and time.time() - last_duck > 1.0:
                     last_duck = time.time()
@@ -261,7 +382,88 @@ class Engine:
             except Exception:
                 pass
 
+    def _drop_capture(self):
+        with self._cap_lock:
+            cap, self._cap = self._cap, None
+        if cap is not None:
+            try:
+                cap.close()
+            except Exception:
+                pass
+
+    def _try_recapture(self):
+        """Re-open the process loopback on whatever process now carries the
+        remembered exe name (PUBG restarts between rounds, pids change)."""
+        if self._cap_mode != "process" or self._stop_evt.is_set():
+            return False
+        now = time.time()
+        if now < self._cap_retry_at:
+            return False
+        self._cap_retry_at = now + 1.0
+        name = (self._target_name or "").strip()
+        if not name and self._root_pid:
+            name = winproc.process_name(self._root_pid)
+        if not name:
+            return False
+        try:
+            hits = winproc.find_by_name(name)
+        except Exception:
+            hits = []
+        if not hits:
+            self.capture_lost = True
+            return False
+        if self._reopen_capture(hits[0][0], hits[0][1]):
+            return True
+        self.capture_lost = True
+        return False
+
+    def _reopen_capture(self, pid, name=""):
+        try:
+            cap = wa.WasapiCapture(mode="process", pid=int(pid))
+            cap.open()
+        except Exception as e:
+            self.error = "重挂目标失败：%s" % e
+            return False
+        with self._cap_lock:
+            old, self._cap = self._cap, cap
+        if old is not None:
+            try:
+                old.close()
+            except Exception:
+                pass
+        self._cap_pid = int(pid)
+        if name:
+            self._target_name = name
+        self._root_pid = int(pid)
+        self._duck_pids = []
+        # the old process is gone, so its volumes are gone with it: forget them
+        # rather than restoring a level onto the new instance's fresh sessions
+        self._orig_vol = {}
+        try:
+            if self.cfg.get("duck") and self._duck_level:
+                tree = winproc.process_tree(self._root_pid)
+                self._duck_pids = tree
+                self._apply_duck(tree)
+        except Exception:
+            pass
+        self.capture_lost = False
+        self.recaptures += 1
+        self.error = ""
+        return True
+
     def _cb(self, outdata, frames, time_info, status):
+        try:
+            self._cb_inner(outdata, frames, time_info, status)
+        except Exception as e:
+            # an exception inside a PortAudio callback kills the stream; keep
+            # the device alive with silence and report it through error instead
+            self.error = "dsp: %s" % e
+            try:
+                outdata.fill(0)
+            except Exception:
+                pass
+
+    def _cb_inner(self, outdata, frames, time_info, status):
         # gentle drift control: keep ~30 ms queued by nudging the consume rate
         # (+-0.3 % is ~5 cents of pitch, inaudible, and avoids slow starvation)
         buf_ms = self.ring.count * 1000.0 / max(1, self.cap_sr)
@@ -318,6 +520,10 @@ class Engine:
                            + (self.proc.delay_ms if self.proc else 0.0)),
             "sr": self.cap_sr,
             "duck_db": self._makeup_db,
+            "reopens": self.reopens,
+            "cap_pid": self._cap_pid,
+            "recaptures": self.recaptures,
+            "capture_lost": self.capture_lost,
         }
 
     def has_signal(self):
@@ -338,6 +544,10 @@ class Engine:
             if self._thread is not None and self._thread.is_alive():
                 self._thread.join(timeout=1.0)
             self._thread = None
+            if self._watch is not None and self._watch.is_alive():
+                self._watch.join(timeout=1.0)
+            self._watch = None
+            self.reopens = 0
             self._cleanup()
             self._root_pid = 0
             if self._orig_vol:
@@ -355,12 +565,13 @@ class Engine:
             return was
 
     def _cleanup(self):
-        if self._cap is not None:
+        with self._cap_lock:
+            cap, self._cap = self._cap, None
+        if cap is not None:
             try:
-                self._cap.close()
+                cap.close()
             except Exception:
                 pass
-            self._cap = None
 
     def shutdown(self):
         self.stop(silent=True)
