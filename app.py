@@ -19,10 +19,9 @@ from core.engine import Engine, list_output_devices, default_output_index
 from ui_theme import (P, FONT, FONT_NUM, FONT_TITLE, Card, ChipButton, ControlRow, Hero,
                       Meter, PillButton, Segmented, SelectField, StatStrip, Switch,
                       init_ttk, reset as ui_reset)
-from window_chrome import WindowChrome
 
 APP_NAME = "FootstepBoost"
-VERSION = "3.5.4"
+VERSION = "3.5.1"
 VERSION_TAG = "v" + VERSION
 CONFIG_DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "FootstepBoost")
 CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
@@ -373,13 +372,7 @@ class App:
         init_ttk(self.root)
         self.root.title("PUBG脚步声增强 " + VERSION_TAG)
         self.root.configure(bg=C["bg"])
-        # set the position before the first map: Tk otherwise lets Windows
-        # cascade the window and a later geometry call is undone at map time
-        sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
-        w = min(self.W, max(420, sw - 40))
-        h = min(self.H, max(480, sh - 80))
-        self.root.geometry("%dx%d+%d+%d" % (
-            w, h, max(0, (sw - w) // 2), max(0, (sh - h) // 2 - 24)))
+        self.root.geometry("%dx%d" % (self.W, self.H))
         self.root.minsize(480, 560)
         self.root.resizable(True, True)
         try:
@@ -393,17 +386,11 @@ class App:
         self._tray = None
         self._hidden = False
         self._state_text = "未运行"
-        self._resizing = False
-        self.root._resizing = False
-        self._resize_job = None
-        self._win_size = None
-        self._title_click = (0, 0, 0)
-        self.chrome = None
-        self.root.bind("<Configure>", self._on_root_configure)
         self._build()
         self._btn("idle")
         self._apply_mode_ui(self.cfg.get("mode", "process"))
-        self._install_chrome()
+        self.root.after(80, self._place_initial)
+        self._dark_titlebar()
         self._restore_leftovers()
         self._restore_pick()
         self.refresh_processes()
@@ -428,61 +415,18 @@ class App:
             self._manual = (hits[0][0], hits[0][1])
 
     # ------------------------------------------------------------------ ui
-    def _install_chrome(self):
-        """Replace the OS caption with the hero bar and native resize grips."""
-        self.hero.on_minimize = lambda: self.root.iconify()
-        self.hero.on_maximize = self._toggle_maximize
-        self.hero.on_close = self.on_close
-        self.hero.bind("<ButtonPress-1>", self._title_press, add="+")
-        self.hero.bind("<B1-Motion>", self._title_motion, add="+")
-        self.hero.bind("<ButtonRelease-1>", self._title_release, add="+")
-        self.chrome = WindowChrome(self.root, bg=C["bg"], on_close=self.on_close,
-                                   on_state=self._chrome_state)
-
-    def _toggle_maximize(self):
-        if self.chrome is not None:
-            self.chrome.toggle_maximize()
-
-    def _chrome_state(self, zoomed):
+    def _dark_titlebar(self):
         try:
-            self.hero.set_maximized(zoomed)
+            hwnd = ctypes.windll.user32.GetParent(self.root.winfo_id())
+            dwm = ctypes.WinDLL("dwmapi")
+            val = ctypes.c_int(1)
+            for attr in (20, 19):
+                dwm.DwmSetWindowAttribute(hwnd, attr, ctypes.byref(val), ctypes.sizeof(val))
+            if not getattr(self, "_dark_retry", False):
+                self._dark_retry = True
+                self.root.after(400, self._dark_titlebar)
         except Exception:
             pass
-
-    def _on_caption(self, event):
-        try:
-            tags = self.hero.gettags("current")
-        except Exception:
-            tags = ()
-        return any(t.startswith("wb") for t in tags)
-
-    def _title_press(self, event):
-        """Start a native window move, but let a second click maximize."""
-        if self._on_caption(event):
-            return
-        if self.chrome is None or not self.chrome.attached:
-            return
-        now = int(getattr(event, "time", 0) or 0)
-        last, lx, ly = self._title_click
-        self._title_click = (now, event.x_root, event.y_root)
-        if now and 0 <= now - last <= 400 and abs(event.x_root - lx) <= 6 \
-                and abs(event.y_root - ly) <= 6:
-            self._title_click = (0, 0, 0)
-            self.chrome.end_move()
-            self.chrome.toggle_maximize()
-            return "break"
-        self.chrome.start_move(event)
-        return "break"
-
-    def _title_motion(self, event):
-        if self.chrome is not None:
-            self.chrome.move_motion(event)
-        return "break"
-
-    def _title_release(self, event):
-        if self.chrome is not None:
-            self.chrome.end_move(event)
-        return "break"
 
     def _place_initial(self):
         """Center the window once at startup.
@@ -502,75 +446,22 @@ class App:
             pass
 
     # ----------------------------------------------------------- scrolling
-    def _on_root_configure(self, e):
-        """Mark the start of a size drag before the children reflow.
-
-        The toplevel <Configure> arrives ahead of the child geometry events,
-        so the cards already know not to fit their height on every pass.
-        """
-        if e.widget is not self.root:
-            return
-        size = (e.width, e.height)
-        if size == self._win_size:
-            return
-        self._win_size = size
-        self._resizing = True
-        self.root._resizing = True
-        if self._resize_job is not None:
-            try:
-                self.root.after_cancel(self._resize_job)
-            except Exception:
-                pass
-        self._resize_job = self.root.after(160, self._end_resizing)
-
     def _on_canvas_configure(self, e):
-        """Keep the card column in step with the window while it is dragged."""
-        w = max(320, e.width)
-        self._resizing = True
-        self.root._resizing = True
-        if self._resize_job is not None:
-            try:
-                self.root.after_cancel(self._resize_job)
-            except Exception:
-                pass
-        self._resize_job = self.root.after(160, self._end_resizing)
-        if getattr(self, "_body_w", None) == w:
-            return
-        self._apply_body_width(w)
-
-    def _end_resizing(self):
-        self._resize_job = None
-        self._resizing = False
-        self.root._resizing = False
-
-    def _apply_body_width(self, w):
-        self._body_w = w
         try:
-            self.body_canvas.itemconfigure(self._body_win, width=w)
+            self.body_canvas.itemconfigure(self._body_win, width=max(320, e.width))
         except Exception:
             pass
         try:
-            self.hint.configure(wraplength=max(220, w - 34))
+            self.hint.configure(wraplength=max(220, e.width - 34))
         except Exception:
             pass
-        self._sync_scroll_soon()
+        self._sync_scroll()
 
     def _on_body_configure(self, e=None):
-        self._sync_scroll_soon()
-
-    def _sync_scroll_soon(self):
-        """Coalesce scrollbar math while the window is being dragged."""
-        job = getattr(self, "_sync_job", None)
-        if job is not None:
-            try:
-                self.root.after_cancel(job)
-            except Exception:
-                pass
-        self._sync_job = self.root.after(40, self._sync_scroll)
+        self._sync_scroll()
 
     def _sync_scroll(self):
         """Show the scrollbar only when the cards are taller than the view."""
-        self._sync_job = None
         try:
             bbox = self.body_canvas.bbox(self._body_win)
             if not bbox:
@@ -698,8 +589,8 @@ class App:
 
     def _build(self):
         # header ---------------------------------------------------------
-        self.hero = Hero(self.root, width=self.W, bg=C["bg"])
-        self.hero.pack(fill="x", padx=0, pady=(0, 5))
+        self.hero = Hero(self.root, width=self.W - 2 * self.PAD, bg=C["bg"])
+        self.hero.pack(fill="x", padx=self.PAD, pady=(2, 5))
         self._set_state("未运行", C["dim"], C["faint"])
 
         # footer first, anchored to the bottom edge: on a short screen the
@@ -839,8 +730,6 @@ class App:
         self.stats = StatStrip(met, bg=C["card"])
         self.stats.pack(fill="x", pady=(5, 0))
         tk.Frame(body, bg=C["bg"], height=8).pack(fill="x")
-
-    # ------------------------------------------------------------- resizing
 
     def _group(self, parent, title):
         """Left caption with a hairline filling the rest of the row."""
@@ -1209,11 +1098,6 @@ class App:
             pass
         save_config(self.cfg)
         self._stop_tray()
-        if self.chrome is not None:
-            try:
-                self.chrome.detach()
-            except Exception:
-                pass
         try:
             self.root.destroy()
         except Exception:

@@ -168,17 +168,31 @@ def knob(d=18):
     return photo
 
 
-def _rounded_points(x0, y0, x1, y1, r, steps=6):
-    """Point list for a rounded rectangle, dense enough to skip smoothing."""
-    r = max(0.0, min(r, (x1 - x0) / 2, (y1 - y0) / 2))
-    pts = []
-    corners = ((x1 - r, y0 + r, 270), (x1 - r, y1 - r, 0),
-               (x0 + r, y1 - r, 90), (x0 + r, y0 + r, 180))
-    for cx, cy, start in corners:
-        for i in range(steps + 1):
-            a = math.radians(start + 90.0 * i / steps)
-            pts.extend((cx + r * math.cos(a), cy + r * math.sin(a)))
-    return pts
+def card_panel(w, h, r, fill, border, under, shadow=10, ss=2):
+    """Card plate with a soft shadow underneath, pre-blended over `under`."""
+    w, h = max(1, int(round(w))), max(1, int(round(h)))
+    key = ("panel", w, h, r, fill, border, under, shadow, ss)
+    hit = _cache.get(key)
+    if hit is not None:
+        return hit
+    W, H = w * ss, (h + shadow) * ss
+    base = Image.new("RGBA", (W, H), _rgba(under))
+    sh = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    sd = ImageDraw.Draw(sh)
+    sd.rounded_rectangle((2 * ss, 4 * ss, (w - 2) * ss - 1, (h + 2) * ss - 1),
+                         radius=r * ss, fill=(0, 0, 0, 150))
+    sh = sh.filter(ImageFilter.GaussianBlur(5 * ss))
+    base = Image.alpha_composite(base, sh)
+    plate = Image.new("RGBA", (w * ss, h * ss), (0, 0, 0, 0))
+    pd = ImageDraw.Draw(plate)
+    pd.rounded_rectangle((0, 0, w * ss - 1, h * ss - 1), radius=r * ss,
+                         fill=_rgba(fill), outline=_rgba(border), width=ss)
+    # one-pixel sheen along the top edge
+    pd.line((r * ss, ss, (w - r) * ss, ss), fill=_rgba(lift(fill, 12)), width=ss)
+    base.paste(plate, (0, 0), plate)
+    photo = ImageTk.PhotoImage(base.convert("RGB").resize((w, h + shadow), Image.LANCZOS))
+    _cache[key] = photo
+    return photo
 
 
 def aura(w, h, color, under, alpha=52):
@@ -213,8 +227,7 @@ class Card(tk.Canvas):
                          highlightthickness=0, bd=0)
         self._fill, self._pad, self._r, self._bgc = fill, pad, r, bg
         self._body_h = 10
-        self._shadow = self.create_polygon(0, 0, 0, 0, fill="#030409", outline="")
-        self._plate = self.create_polygon(0, 0, 0, 0, fill=fill, outline=P["line"], width=1)
+        self._img = self.create_image(0, 0, anchor="nw")
         self._bar = self.create_rectangle(pad, 9, pad + 3, 22, fill=P["accent"], width=0)
         self._cap = self.create_text(pad + 11, 7, anchor="nw", text=title,
                                      fill=P["caption"], font=(FONT, 9, "bold"))
@@ -222,117 +235,52 @@ class Card(tk.Canvas):
                                       fill="#5E6170", font=(FONT_NUM, 7))
         self._sep = self.create_line(pad, 26, width - pad, 26, fill="#21232D")
         self.body = tk.Frame(self, bg=fill, bd=0, highlightthickness=0)
-        self._body_w = width - 2 * pad
         self._win = self.create_window(pad, self.BODY_Y, window=self.body, anchor="nw",
-                                       width=self._body_w)
+                                       width=width - 2 * pad)
         self.body.bind("<Configure>", self._on_body)
         self.bind("<Configure>", self._on_resize)
-        self._paint_job = None
-        self._refit_job = None
 
-    def _redraw(self):
-        """Native rounded plate; cheap enough to follow every resize event."""
+    def _paint(self):
         w = max(60, self.winfo_width())
         h = max(60, self.winfo_height())
-        ph = h - self.SHADOW
-        self.coords(self._shadow, *_rounded_points(2, 4, w - 3, ph + 2, self._r))
-        self.coords(self._plate, *_rounded_points(0, 0, w - 1, ph - 1, self._r))
+        self.itemconfigure(self._img, image=card_panel(w, h - self.SHADOW, self._r,
+                                                      self._fill, P["line"], self._bgc,
+                                                      self.SHADOW))
         self.coords(self._bar, self._pad, 9, self._pad + 3, 22)
         self.coords(self._cap, self._pad + 11, 7)
         self.coords(self._note, w - self._pad, 13)
         self.coords(self._sep, self._pad, 26, w - self._pad, 26)
-        body_w = w - 2 * self._pad
-        if body_w != self._body_w:
-            # each itemconfigure(width=...) re-lays out every widget in the
-            # card, and a single drag step fires <Configure> several times;
-            # only touch the body when its width really changed
-            self._body_w = body_w
-            self.itemconfigure(self._win, width=body_w)
+        self.itemconfigure(self._win, width=w - 2 * self._pad)
 
     def _on_resize(self, e):
-        # the plate is a handful of polygon points now, cheap enough to follow
-        # every native resize step instead of waiting for idle (which starves
-        # while the mouse is held down)
-        self._redraw()
+        self._paint()
 
     def _on_body(self, e):
-        self._body_h = max(1, e.height)
-        # a width change fires this many times in a row; fitting the height
-        # on every pass is what costs the most, so always let the burst settle
-        self._schedule()
-        self._refit_later()
-
-    def _apply_fit(self):
-        need = self.BODY_Y + self._body_h + 9 + self.SHADOW
+        need = self.BODY_Y + e.height + 9 + self.SHADOW
         if abs(need - int(self.cget("height"))) > 0:
             self.configure(height=need)
-        self._schedule()
-
-    def _refit_later(self):
-        # arm once per burst: re-arming on every body <Configure> costs more
-        # than the fit itself
-        if self._refit_job is None:
-            self._refit_job = self.after(220, self._refit_now)
-
-    def _refit_now(self):
-        self._refit_job = None
-        try:
-            if getattr(self.winfo_toplevel(), "_resizing", False):
-                self._refit_job = self.after(200, self._refit_now)
-                return
-            self._apply_fit()
-        except tk.TclError:
-            pass
-
-    def _schedule(self):
-        # one refresh per idle cycle: a width change re-enters <Configure>
-        # several times, and repainting on every pass is what made dragging
-        # feel heavy
-        if self._paint_job is None:
-            self._paint_job = self.after_idle(self._refresh)
-
-    def _refresh(self):
-        self._paint_job = None
-        try:
-            self._redraw()
-        except tk.TclError:
-            pass
+        self._paint()
 
 
 # --------------------------------------------------------------------- hero
 class Hero(tk.Canvas):
-    """Brand block and title bar: logo, title, status pill, window buttons.
-
-    The native caption is hidden by window_chrome, so this widget doubles as
-    the drag area.  The three caption buttons are drawn as canvas items and
-    keep the same footprint as the Windows 11 caption buttons.
-    """
+    """Brand block, version chip, tagline and the live status pill."""
 
     H = 54
-    BTN_W = 36
-    BTN_H = 30
-    BTN_TOP = 12
-    BTN_AREA = BTN_W * 3
-    PILL_GAP = 8
 
     def __init__(self, master, width, bg=P["root"]):
         super().__init__(master, width=width, height=self.H, bg=bg,
                          highlightthickness=0, bd=0)
         self._bg = bg
         self._width = width
-        self.on_minimize = None
-        self.on_maximize = None
-        self.on_close = None
-        self._maxed = False
-        self._hover_btn = None
         self.create_image(0, 0, anchor="nw", image=aura(260, self.H, "#8FA0FF", bg, 60))
         self.create_image(0, 6, anchor="nw",
                           image=vgrad(42, 42, 11, "#272B4A", "#171A2B", "#46507E", bg))
         self.create_text(21, 27, text="声", fill="#E9ECFF", font=(FONT_TITLE, 14))
         self._title = self.create_text(56, 15, anchor="nw", text="PUBG脚步声增强",
                                        fill=P["bright"], font=(FONT_TITLE, 17))
+        self._px = width - 104
         self._pill_w = 104
-        self._px = max(180, width - self.BTN_AREA - self.PILL_GAP - self._pill_w)
         self._pill = self.create_image(self._px, 14, anchor="nw",
                                        image=rounded(self._pill_w, 26, 13, "#101219", "#2A2C38", 1, bg))
         self._dot = self.create_image(0, 0, anchor="center",
@@ -342,103 +290,14 @@ class Hero(tk.Canvas):
         self._state_text, self._state_fg, self._state_dot = "未运行", P["dim"], P["faint"]
         self.bind("<Configure>", self._on_resize)
         self.set_state("未运行", P["dim"], P["faint"])
-        self._init_buttons()
 
-    # ------------------------------------------------------- caption buttons
-    def _init_buttons(self):
-        self._btn_rects = {}
-        for name in ("min", "max", "close"):
-            tag = "wb_" + name
-            rect = self.create_rectangle(0, 0, 0, 0, fill=self._bg, outline="",
-                                         tags=(tag, "wb"))
-            self._btn_rects[name] = rect
-            self.tag_bind(tag, "<Enter>", lambda e, n=name: self._hover(n, True))
-            self.tag_bind(tag, "<Leave>", lambda e, n=name: self._hover(n, False))
-            self.tag_bind(tag, "<Button-1>", lambda e, n=name: self._click(n))
-        self._layout_buttons()
-
-    def _layout_buttons(self):
-        if not getattr(self, "_btn_rects", None):
-            return
-        width = self.winfo_width()
-        if width <= 1:
-            width = self._width
-        x0 = width - self.BTN_AREA
-        for i, name in enumerate(("min", "max", "close")):
-            x = x0 + i * self.BTN_W
-            self.coords(self._btn_rects[name], x + 2, self.BTN_TOP,
-                        x + self.BTN_W - 2, self.BTN_TOP + self.BTN_H)
-            self._draw_glyph(name, x + self.BTN_W / 2, self.BTN_TOP + self.BTN_H / 2)
-
-    def _glyph_color(self, name):
-        if self._hover_btn == name:
-            return "#FFFFFF" if name == "close" else "#EDEFF8"
-        return "#A9ACBB"
-
-    def _draw_glyph(self, name, cx, cy):
-        self.delete("wbg_" + name)
-        color = self._glyph_color(name)
-        tags = ("wb_" + name, "wbg_" + name, "wb")
-        if name == "min":
-            self.create_line(cx - 5, cy, cx + 5, cy, fill=color, width=1, tags=tags)
-        elif name == "close":
-            self.create_line(cx - 5, cy - 5, cx + 5, cy + 5, fill=color, width=1, tags=tags)
-            self.create_line(cx - 5, cy + 5, cx + 5, cy - 5, fill=color, width=1, tags=tags)
-        elif self._maxed:
-            self.create_rectangle(cx - 5, cy - 3, cx + 3, cy + 5, outline=color,
-                                  width=1, tags=tags)
-            self.create_line(cx - 3, cy - 5, cx + 5, cy - 5, cx + 5, cy + 3,
-                             fill=color, width=1, tags=tags)
-        else:
-            self.create_rectangle(cx - 5, cy - 5, cx + 5, cy + 5, outline=color,
-                                  width=1, tags=tags)
-
-    def _hover(self, name, on):
-        if on:
-            self._hover_btn = name
-            self.configure(cursor="hand2")
-        elif self._hover_btn == name:
-            self._hover_btn = None
-            self.configure(cursor="")
-        hovered = self._hover_btn == name
-        if name == "close" and hovered:
-            self.itemconfigure(self._btn_rects[name], fill="#C42B1C")
-        elif hovered:
-            self.itemconfigure(self._btn_rects[name], fill="#1E2029")
-        else:
-            self.itemconfigure(self._btn_rects[name], fill=self._bg)
-        self._paint_glyph(name)
-
-    def _paint_glyph(self, name):
-        color = self._glyph_color(name)
-        for item in self.find_withtag("wbg_" + name):
-            if self.type(item) == "rectangle":
-                self.itemconfigure(item, outline=color)
-            else:
-                self.itemconfigure(item, fill=color)
-
-    def _click(self, name):
-        cb = {"min": self.on_minimize, "max": self.on_maximize,
-              "close": self.on_close}.get(name)
-        if cb is not None:
-            cb()
-        return "break"
-
-    def set_maximized(self, flag):
-        flag = bool(flag)
-        if flag != self._maxed:
-            self._maxed = flag
-            self._layout_buttons()
-
-    # ------------------------------------------------------------- layout
     def _on_resize(self, e):
-        """Keep the status pill and caption buttons glued to the right edge."""
-        px = max(180, e.width - self.BTN_AREA - self.PILL_GAP - self._pill_w)
+        """Keep the status pill glued to the right edge when the window grows."""
+        px = max(180, e.width - 104)
         if abs(px - self._px) > 1:
             self._px = px
             self.coords(self._pill, self._px, 14)
             self.set_state(self._state_text, self._state_fg, self._state_dot)
-        self._layout_buttons()
 
     def set_state(self, text, fg, dot_color=None):
         self._state_text, self._state_fg, self._state_dot = text, fg, dot_color or fg
@@ -623,24 +482,8 @@ class Segmented(tk.Canvas):
         self.bind("<Button-1>", self._click)
         self.bind("<Motion>", self._motion)
         self.bind("<Leave>", self._leave)
-        self._redraw_job = None
-        self.bind("<Configure>", self._queue_redraw)
+        self.bind("<Configure>", lambda e: self._redraw())
         self._redraw()
-
-    def _queue_redraw(self, e=None):
-        if self._redraw_job is not None:
-            try:
-                self.after_cancel(self._redraw_job)
-            except Exception:
-                pass
-        self._redraw_job = self.after(40, self._redraw_now)
-
-    def _redraw_now(self):
-        self._redraw_job = None
-        try:
-            self._redraw()
-        except tk.TclError:
-            pass
 
     def _w_of(self, label):
         return measure(label, (FONT, self._fs)) + self._padx * 2
@@ -733,23 +576,7 @@ class ControlRow(tk.Canvas):
         self.bind("<MouseWheel>", self._wheel)
         self.bind("<Enter>", self._enter)
         self.bind("<Leave>", self._leave)
-        self._redraw_job = None
-        self.bind("<Configure>", self._queue_redraw)
-
-    def _queue_redraw(self, e=None):
-        if self._redraw_job is not None:
-            try:
-                self.after_cancel(self._redraw_job)
-            except Exception:
-                pass
-        self._redraw_job = self.after(40, self._redraw_now)
-
-    def _redraw_now(self):
-        self._redraw_job = None
-        try:
-            self._redraw()
-        except tk.TclError:
-            pass
+        self.bind("<Configure>", lambda e: self._redraw())
 
     # geometry -------------------------------------------------------
     def _track(self):
@@ -784,9 +611,8 @@ class ControlRow(tk.Canvas):
         self.create_text(0, mid, anchor="w", text=self.label,
                          fill=(P["dim"] if not hot else P["text"]), font=(FONT, 9))
         x0, x1 = self._track()
-        # a plain rectangle avoids rendering a fresh PIL pill for every width
-        # step while the window is being dragged (the track is only 6 px tall)
-        self.create_rectangle(x0, mid - 3, x1, mid + 3, fill=P["track"], width=0)
+        self.create_image(x0, mid, anchor="w",
+                          image=rounded(max(4, x1 - x0), 6, 3, P["track"], None, 0, self._bg))
         kx = self._x_for(self.value)
         if kx > x0 + 1:
             self.create_rectangle(x0 + 2, mid - 2, kx, mid + 2, fill="#8491F0", width=0)
@@ -921,23 +747,7 @@ class Meter(tk.Canvas):
         self.peak = 0.0
         self._db = None
         self._clip = False
-        self._draw_job = None
-        self.bind("<Configure>", self._queue_draw)
-
-    def _queue_draw(self, e=None):
-        if self._draw_job is not None:
-            try:
-                self.after_cancel(self._draw_job)
-            except Exception:
-                pass
-        self._draw_job = self.after(40, self._draw_now)
-
-    def _draw_now(self):
-        self._draw_job = None
-        try:
-            self._draw()
-        except tk.TclError:
-            pass
+        self.bind("<Configure>", lambda e: self._draw())
 
     def tick(self, rms):
         db = 20 * math.log10(max(rms, 1e-6))
@@ -961,7 +771,8 @@ class Meter(tk.Canvas):
         self.create_text(0, mid, anchor="w", text=self._label, fill="#727588",
                          font=(FONT, 8, "bold"))
         x0, x1 = 34, w - 60
-        self.create_rectangle(x0, mid - 4, x1, mid + 4, fill=P["track"], width=0)
+        self.create_image(x0, mid, anchor="w",
+                          image=rounded(max(6, x1 - x0), 8, 4, P["track"], None, 0, self._bg))
         if self.level > 0.004:
             fx = x0 + int((x1 - x0) * self.level)
             self.create_rectangle(x0 + 3, mid - 3, fx, mid + 3, fill=self._color, width=0)
@@ -991,23 +802,7 @@ class StatStrip(tk.Canvas):
         self._bg = bg
         self._vals = ("-- 毫秒", "--", "-- 毫秒")
         self._under = 0
-        self._draw_job = None
-        self.bind("<Configure>", self._queue_draw)
-
-    def _queue_draw(self, e=None):
-        if self._draw_job is not None:
-            try:
-                self.after_cancel(self._draw_job)
-            except Exception:
-                pass
-        self._draw_job = self.after(40, self._draw_now)
-
-    def _draw_now(self):
-        self._draw_job = None
-        try:
-            self._draw()
-        except tk.TclError:
-            pass
+        self.bind("<Configure>", lambda e: self._draw())
 
     def set_values(self, latency, cpu, buffer_ms, under=0):
         self._vals = ("%.0f 毫秒" % latency, "%.1f %%" % (cpu * 100), "%.0f 毫秒" % buffer_ms)
